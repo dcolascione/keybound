@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fixture_dir=$(mktemp -d)
+trap 'rm -rf "$fixture_dir"' EXIT
+javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PkiHarness.java
+java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness csr "$fixture_dir"
+openssl req -in "$fixture_dir/rsa.csr" -verify -noout
+openssl req -in "$fixture_dir/rsa.csr" -pubkey -noout | openssl pkey -pubin -outform DER > "$fixture_dir/rsa-verified.der"
+cmp "$fixture_dir/rsa-public.der" "$fixture_dir/rsa-verified.der"
+openssl req -in "$fixture_dir/rich.csr" -verify -noout
+python3 tests/verify-csr.py "$fixture_dir"
+openssl req -in "$fixture_dir/phone.csr" -verify -noout
+openssl req -in "$fixture_dir/phone.csr" -noout -subject -nameopt RFC2253
+openssl req -in "$fixture_dir/updated-username.csr" -verify -noout
+[[ $(openssl req -in "$fixture_dir/updated-username.csr" -noout -subject -nameopt RFC2253) == 'subject=CN=dan@example.com' ]]
+openssl req -in "$fixture_dir/phone.csr" -pubkey -noout > "$fixture_dir/first-public.pem"
+openssl req -in "$fixture_dir/updated-username.csr" -pubkey -noout > "$fixture_dir/updated-public.pem"
+cmp "$fixture_dir/first-public.pem" "$fixture_dir/updated-public.pem"
+echo 'Passed CSR username update and same-public-key checks'
+
+openssl req -x509 -newkey rsa:2048 -nodes -subj '/CN=Test CA' -days 2 -keyout "$fixture_dir/ca-key.pem" -out "$fixture_dir/ca.pem" >/dev/null 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -subj '/CN=Other CA' -days 2 -keyout "$fixture_dir/other-key.pem" -out "$fixture_dir/other-ca.pem" >/dev/null 2>&1
+cat > "$fixture_dir/client.ext" <<'EXT'
+basicConstraints=critical,CA:false
+keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth
+EXT
+openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 1 -days 1 -extfile "$fixture_dir/client.ext" -out "$fixture_dir/leaf.pem" >/dev/null 2>&1
+openssl x509 -req -in "$fixture_dir/rsa.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 6 -days 1 -extfile "$fixture_dir/client.ext" -out "$fixture_dir/rsa-leaf.pem"
+openssl verify -purpose sslclient -CAfile "$fixture_dir/ca.pem" "$fixture_dir/rsa-leaf.pem"
+openssl req -in "$fixture_dir/dedicated-rsa.csr" -verify -noout
+openssl req -in "$fixture_dir/dedicated-rsa.csr" -noout -text > "$fixture_dir/dedicated-rsa.txt"
+grep -q 'DNS:device.example' "$fixture_dir/dedicated-rsa.txt"
+openssl x509 -req -copy_extensions copy -in "$fixture_dir/dedicated-rsa.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 7 -days 1 -out "$fixture_dir/dedicated-rsa.pem"
+sed 's/digitalSignature/digitalSignature,keyEncipherment/' "$fixture_dir/client.ext" > "$fixture_dir/rsa-encipherment.ext"
+sed '/^keyUsage=/d' "$fixture_dir/client.ext" > "$fixture_dir/rsa-no-ku.ext"
+sed 's/clientAuth/clientAuth,serverAuth/' "$fixture_dir/client.ext" > "$fixture_dir/rsa-mixed-eku.ext"
+sed '/^keyUsage=/d; /^extendedKeyUsage=/d' "$fixture_dir/client.ext" > "$fixture_dir/rsa-no-usage.ext"
+for fixture in rsa-encipherment rsa-no-ku rsa-mixed-eku rsa-no-usage; do
+    openssl x509 -req -in "$fixture_dir/rsa.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -days 1 -extfile "$fixture_dir/$fixture.ext" -out "$fixture_dir/$fixture.pem"
+done
+sed 's/clientAuth/serverAuth/'  "$fixture_dir/client.ext" > "$fixture_dir/server.ext"
+openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 2 -days 1 -extfile "$fixture_dir/server.ext" -out "$fixture_dir/server-only.pem" >/dev/null 2>&1
+sed 's/digitalSignature/keyAgreement/' "$fixture_dir/client.ext" > "$fixture_dir/usage.ext"
+openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 3 -days 1 -extfile "$fixture_dir/usage.ext" -out "$fixture_dir/wrong-usage.pem" >/dev/null 2>&1
+openssl x509 -in "$fixture_dir/leaf.pem" -outform DER -out "$fixture_dir/leaf.der"
+openssl crl2pkcs7 -nocrl -certfile "$fixture_dir/leaf.pem" -certfile "$fixture_dir/ca.pem" -outform DER -out "$fixture_dir/chain.p7b"
+openssl crl2pkcs7 -nocrl -certfile "$fixture_dir/leaf.pem" -certfile "$fixture_dir/ca.pem" -outform PEM -out "$fixture_dir/chain-pem.p7b"
+cp "$fixture_dir/client.ext" "$fixture_dir/attestation.ext"
+# Synthetic parser fixture only; not an actual trusted Android attestation.
+echo '1.3.6.1.4.1.11129.2.1.17=DER:30:17:02:01:03:0A:01:02:02:01:04:0A:01:02:04:03:01:02:03:04:00:30:00:30:00' >> "$fixture_dir/attestation.ext"
+openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 4 -days 1 -extfile "$fixture_dir/attestation.ext" -out "$fixture_dir/attested.pem" >/dev/null 2>&1
+openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 5 -not_before 20000101000000Z -not_after 20000102000000Z -extfile "$fixture_dir/client.ext" -out "$fixture_dir/expired.pem" >/dev/null 2>&1
+java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness validate "$fixture_dir"

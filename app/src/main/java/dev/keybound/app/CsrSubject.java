@@ -1,0 +1,98 @@
+package dev.keybound.app;
+
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import javax.security.auth.x500.X500Principal;
+
+/** Typed subject fields and SAN requests; no distinguished-name string interpolation. */
+public final class CsrSubject {
+    public static final String[] KEYS={"cn","ou","o","c","st","l","dns","email"};
+    private final Map<String,String> values;
+    public CsrSubject(Map<String,String> input){
+        Map<String,String> normalized=new LinkedHashMap<>();
+        for(String key:KEYS)normalized.put(key,input.getOrDefault(key,"").trim());
+        Pki.validateCommonName(normalized.get("cn"));
+        validateText("Username / CN",normalized.get("cn"),64);
+        validateText("Device description / OU",normalized.get("ou"),64);
+        validateText("Organization",normalized.get("o"),64);
+        validateText("State / region",normalized.get("st"),128);
+        validateText("City / locality",normalized.get("l"),128);
+        String country=normalized.get("c").toUpperCase(Locale.ROOT);
+        if(!country.isEmpty()&&!country.matches("[A-Z]{2}"))throw new IllegalArgumentException("Country must be a two-letter code, such as US.");
+        normalized.put("c",country);
+        List<String> dns=names(normalized.get("dns"),false),email=names(normalized.get("email"),true);
+        if(dns.size()+email.size()>16)throw new IllegalArgumentException("Use at most 16 alternative names.");
+        normalized.put("dns",String.join(", ",dns));normalized.put("email",String.join(", ",email));
+        values=Collections.unmodifiableMap(normalized);
+    }
+    public static CsrSubject commonName(String cn){return new CsrSubject(Collections.singletonMap("cn",cn));}
+    public String get(String key){return values.getOrDefault(key,"");}
+    public String cn(){return get("cn");}
+    public String defaultLabel(){return get("ou").isEmpty()?cn():cn()+" · "+get("ou");}
+    public String preview(){
+        String result=new X500Principal(subjectDer()).getName(X500Principal.RFC2253);
+        if(!get("dns").isEmpty())result+="\nDNS SAN: "+get("dns");
+        if(!get("email").isEmpty())result+="\nEmail SAN: "+get("email");
+        return result;
+    }
+    private static void validateText(String label,String value,int limit){
+        if(value.codePointCount(0,value.length())>limit||value.codePoints().anyMatch(c->Character.isISOControl(c)||(c>=0xd800&&c<=0xdfff)))
+            throw new IllegalArgumentException(label+" must contain at most "+limit+" printable characters.");
+    }
+    private static List<String> names(String input,boolean email){
+        LinkedHashSet<String> result=new LinkedHashSet<>();
+        if(input.isEmpty())return new ArrayList<>();
+        if(input.length()>8192)throw new IllegalArgumentException("Alternative-name list is too long.");
+        for(String item:input.split("[,\\s]+")){
+            if(item.isEmpty())continue;
+            if(email){
+                int at=item.indexOf('@');
+                if(at<1||at!=item.lastIndexOf('@')||at>64)throw new IllegalArgumentException("Email SAN must be an address such as user@example.com.");
+                String local=item.substring(0,at),domain=dnsName(item.substring(at+1));
+                if(!local.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+")||local.startsWith(".")||local.endsWith(".")||local.contains(".."))
+                    throw new IllegalArgumentException("Email SAN requires an unquoted ASCII email address.");
+                String address=local+"@"+domain;
+                if(address.length()>254)throw new IllegalArgumentException("Email SAN is too long.");
+                result.add(address);
+            }else result.add(dnsName(item));
+            if(result.size()>16)throw new IllegalArgumentException("Use at most 16 alternative names.");
+        }
+        return new ArrayList<>(result);
+    }
+    private static String dnsName(String input){
+        String name=input.toLowerCase(Locale.ROOT);
+        if(name.endsWith("."))name=name.substring(0,name.length()-1);
+        if(name.isEmpty()||name.length()>253||name.matches("[0-9]+(\\.[0-9]+){3}"))throw new IllegalArgumentException("DNS SAN must be a hostname, not a URL or IP address.");
+        for(String label:name.split("\\.",-1))
+            if(label.length()>63||!label.matches("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"))throw new IllegalArgumentException("Use ASCII DNS hostnames (punycode for international names), such as host.example.com.");
+        return name;
+    }
+    byte[] subjectDer(){
+        byte[] rdns=new byte[0];
+        String[] keys={"c","st","l","o","ou","cn"};
+        int[] arcs={6,8,7,10,11,3};
+        for(int i=0;i<keys.length;i++){
+            String value=get(keys[i]);if(value.isEmpty())continue;
+            byte[] oid=Pki.der(0x06,new byte[]{0x55,0x04,(byte)arcs[i]});
+            byte[] encoded=Pki.der(keys[i].equals("c")?0x13:0x0c,value.getBytes(StandardCharsets.UTF_8));
+            rdns=Pki.join(rdns,Pki.der(0x31,Pki.der(0x30,Pki.join(oid,encoded))));
+        }
+        return Pki.der(0x30,rdns);
+    }
+    byte[] attributesDer(){return attributesDer(false);}
+    byte[] attributesDer(boolean dedicatedClient){
+        byte[] names=new byte[0];
+        for(String dns:names(get("dns"),false))names=Pki.join(names,Pki.der(0x82,dns.getBytes(StandardCharsets.US_ASCII)));
+        for(String email:names(get("email"),true))names=Pki.join(names,Pki.der(0x81,email.getBytes(StandardCharsets.US_ASCII)));
+        if(names.length==0&&!dedicatedClient)return Pki.der(0xa0,new byte[0]);
+        byte[] extensions=names.length==0?new byte[0]:Pki.der(0x30,Pki.join(
+            Pki.hex("0603551d11"),Pki.der(0x04,Pki.der(0x30,names))));
+        if(dedicatedClient)extensions=Pki.join(extensions,
+            Pki.hex("300e0603551d0f0101ff040403020780"),
+            Pki.hex("30130603551d25040c300a06082b06010505070302"));
+        extensions=Pki.der(0x30,extensions);
+        byte[] request=Pki.der(0x30,Pki.join(Pki.hex("06092a864886f70d01090e"),Pki.der(0x31,extensions)));
+        // PKCS#10 attributes are an IMPLICIT [0] SET OF Attribute.
+        return Pki.der(0xa0,request);
+    }
+}

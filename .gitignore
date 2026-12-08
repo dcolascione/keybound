@@ -1,0 +1,20 @@
+.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore
+
+manual-build/
+
+# Local release outputs and credentials
+*.apk
+*.idsig
+*.p12
+*.pfx
+*.pem
+*.key
+*.csr
+.env
+.env.*
+password.txt
+*signing-backup*
