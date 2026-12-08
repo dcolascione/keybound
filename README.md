@@ -2,6 +2,28 @@
 
 A native Android 12+ app for multiple hardware-backed client identities in the **system KeyChain**. Each identity has its own hardware key, CSR, original Android attestation, and CA-issued certificate. No MDM, work profile, root, device-admin receiver, or runtime libraries.
 
+## GitHub Actions signing
+
+The **Signed APK** workflow runs manually from `main`. It assembles an
+unsigned APK in one job and signs it in a separate job. The output is the
+`Keybound-signed` artifact containing `Keybound.apk` and `SHA256SUMS`.
+It does not publish a GitHub Release.
+
+For a one-time setup, create `apk-release` in **Settings → Environments** and
+restrict deployments to the `main` branch. Use the original release keystore
+so the APK can update existing installations. From an authenticated terminal:
+
+```sh
+repo=dcolascione/keybound
+base64 -w0 "$KEYSTORE" | gh secret set KEYBOUND_KEYSTORE_B64 -R "$repo" -e apk-release
+gh secret set KEYBOUND_STORE_PASSWORD -R "$repo" -e apk-release
+```
+
+Set `KEYBOUND_KEY_PASSWORD` the same way if it differs from the store password.
+Set the environment variable `KEYBOUND_KEY_ALIAS` in GitHub's environment
+settings only if the store has more than one key. The signing job rejects an
+APK unless its signing certificate matches the original Keybound certificate.
+
 ## Upgrade from an earlier version
 
 Install `Keybound.apk` over the existing app. **Do not uninstall.** This release uses the same package and signing certificate. It adopts `keybound-personal-v1` without moving, replacing, or regenerating its key, preferences, or enrollment files. New identities get unique aliases and separate storage.
