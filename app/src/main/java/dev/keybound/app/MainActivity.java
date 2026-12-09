@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
     private Button approve,add,create,csr,bundle,importCert,picker,probe,delete,authenticate;
     private final List<View> controls=new ArrayList<>();
     private String exportKind="csr",exportAlias,importAlias;
-    private Runnable update;
+    private Runnable update,updateSupport;
     private AlertDialog resultDialog,importDialog,deviceSupportDialog;
     private DeviceSupportView deviceSupportView;
     private String pendingSupportExport;
@@ -76,7 +76,8 @@ public final class MainActivity extends Activity {
         delete=button(detail,"Delete this identity…",this::deleteSelected);
         LinearLayout activity=card(content);activity.addView(text("ACTIVITY",12,ACCENT));status=text("",14,TEXT);status.setTextIsSelectable(true);activity.addView(status);
         content.addView(text("Keep Keybound installed. Removing it or revoking its credential-management role can remove its keys. Exported bundles contain no private key.\n\nKeybound "+installedVersion()+" · Android KeyChain",12,MUTED));
-        setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);render();
+        setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);updateSupport=this::updateDeviceSupport;
+        app.supportListener=new java.lang.ref.WeakReference<>(updateSupport);render();
         app.deviceSupport.start(false);
     }
     private void showDeviceSupport(){
@@ -98,7 +99,7 @@ public final class MainActivity extends Activity {
     private void updateDeviceSupport(){
         if(deviceSupportDialog==null)return;
         DeviceSupport support=app.deviceSupport;
-        deviceSupportView.update(support.report(),support.running(),support.error());
+        deviceSupportView.update(support.report(),support.running(),support.error(),support.progress());
         deviceSupportDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!support.running());
         deviceSupportDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(support.report()!=null&&!support.running());
     }
@@ -128,6 +129,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(!app.isBusy())app.run(null,()->null);}
     @Override protected void onDestroy(){
         if(app.listener.get()==update)app.listener.clear();
+        if(app.supportListener.get()==updateSupport)app.supportListener.clear();
         if(resultDialog!=null)resultDialog.dismiss();if(importDialog!=null)importDialog.dismiss();if(deviceSupportDialog!=null)deviceSupportDialog.dismiss();super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle saved){
@@ -200,12 +202,30 @@ public final class MainActivity extends Activity {
         SubjectDialog dialog=new SubjectDialog();dialog.setArguments(args);dialog.show(getFragmentManager(),"subject");
     }
     public static final class SubjectDialog extends DialogFragment {
-        private EditText name,challenge,authSeconds;private RadioGroup hardware;private TextView preview;
+        private EditText name,challenge,authSeconds;private TextView preview;
+        private EnrollmentKey enrollmentKey;
         private CheckBox unlocked,recentAuth,rawRsa;private Spinner authMethod;
         private LinearLayout authOptions;
         private final Map<String,EditText> fields=new LinkedHashMap<>();
         private CsrSubject subject(){Map<String,String> values=new LinkedHashMap<>();for(String key:CsrSubject.KEYS)values.put(key,fields.get(key).getText().toString());return new CsrSubject(values);}
         private void updatePreview(){try{preview.setText("Requested certificate\n"+subject().preview());preview.setTextColor(TEXT);}catch(IllegalArgumentException e){preview.setText(e.getMessage());preview.setTextColor(0xffffb6a6);}}
+        private static void withInfo(MainActivity activity,LinearLayout parent,View control,String title,String explanation){
+            LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(control,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+            ImageButton info=new ImageButton(activity);
+            info.setImageResource(android.R.drawable.ic_menu_info_details);
+            info.setImageTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            android.util.TypedValue background=new android.util.TypedValue();
+            if(activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,background,true)){
+                info.setBackgroundResource(background.resourceId);
+            }
+            info.setContentDescription("About "+title);
+            info.setTooltipText("About "+title);
+            info.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle(title).setMessage(explanation)
+                .setPositiveButton("OK",null).show());
+            row.addView(info,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
+            parent.addView(row);
+        }
         @Override public Dialog onCreateDialog(Bundle saved){
             MainActivity activity=(MainActivity)getActivity();boolean fresh=getArguments().getString("alias")==null;
             LinearLayout form=new LinearLayout(activity);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(12));
@@ -216,7 +236,6 @@ public final class MainActivity extends Activity {
             // Put the fields most useful for device enrollment first.
             int[] order={0,1,6,7,2,3,4,5};
             for(int i:order){String key=CsrSubject.KEYS[i];EditText field=activity.input(form,labels[i],saved==null?getArguments().getString(key,fresh&&key.equals("ou")?device:""):saved.getString(key,""),320+i);field.setHint(hints[i]);fields.put(key,field);}
-            if(fresh)form.addView(activity.text(device.isEmpty()?"Device name unavailable; enter a description.":"Device description comes from Android’s device name and manufacturer/model. You can edit it.",13,MUTED));
             for(String key:new String[]{"cn","email","o","c","st","l"}){
                 LinkedHashSet<String> suggestions=new LinkedHashSet<>();
                 for(String alias:activity.app.catalog.aliases()){
@@ -227,45 +246,54 @@ public final class MainActivity extends Activity {
                 field.setAdapter(new ArrayAdapter<String>(activity,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(suggestions)));
                 field.setOnClickListener(v->{if(!suggestions.isEmpty())field.showDropDown();});
             }
-            Button account=new Button(activity);account.setText("Suggest from an Android account…");account.setAllCaps(false);form.addView(account);
+            Button account=new Button(activity);account.setText("Suggest from an Android account…");account.setAllCaps(false);
+            withInfo(activity,form,account,"Account suggestions","Tap username or email for values from saved identities, or choose an Android account. Country suggestions use your device locale.");
             account.setOnClickListener(v->{try{startActivityForResult(android.accounts.AccountManager.newChooseAccountIntent(null,null,null,"Choose an account to suggest CSR username/email",null,null,null),401);}catch(Exception e){new AlertDialog.Builder(activity).setMessage("Account chooser unavailable: "+KeyboundApp.error(e)).setPositiveButton("OK",null).show();}});
-            form.addView(activity.text("Tap username or email for values from your saved identities, or choose an Android account. Country suggestions also use your device locale. A device display name is not a DNS hostname; enter the hostname your CA should certify.",13,MUTED));
-            form.addView(activity.text("CN is the exact login username. OU describes the device. SAN lists accept comma-separated names. The CA decides which requested fields appear in the certificate; certificate pickers may display only CN.",13,MUTED));
-            preview=activity.text("",14,TEXT);preview.setPadding(0,activity.dp(12),0,activity.dp(12));preview.setTextIsSelectable(true);form.addView(preview);
+            preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
+            withInfo(activity,form,preview,"Certificate fields","CN is the exact login username. OU describes the device and may be prefilled from Android's device name and model. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
             android.text.TextWatcher watcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){updatePreview();}public void afterTextChanged(android.text.Editable s){}};
             for(EditText field:fields.values())field.addTextChangedListener(watcher);updatePreview();
             if(fresh){
-                hardware=new RadioGroup(activity);hardware.setOrientation(RadioGroup.VERTICAL);
-                RadioButton sb=new RadioButton(activity);sb.setId(IdentityChoice.EC_STRONGBOX);sb.setText("P-256 — StrongBox");sb.setTextColor(TEXT);hardware.addView(sb);
-                RadioButton tee=new RadioButton(activity);tee.setId(IdentityChoice.EC_TEE);tee.setText("P-256 — TEE");tee.setTextColor(TEXT);hardware.addView(tee);boolean hasStrongBox=activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_STRONGBOX_KEYSTORE);
-                sb.setEnabled(hasStrongBox);if(!hasStrongBox)sb.setText("P-256 — StrongBox not advertised by this device");
-                form.addView(hardware);
+                withInfo(activity,form,activity.text("Key type",18,TEXT),"Key type",
+                    "StrongBox keeps the key in dedicated security hardware. TEE isolates it on the main processor. Both keep the key non-exportable; Keybound checks the backing and does not fall back.\n\nML-DSA is a post-quantum signing algorithm. Device key support is separate from a client app’s TLS support.");
+                EnrollmentKey restored=EnrollmentKey.fromId(saved==null?null:saved.getString("enrollment_key"));
+                List<EnrollmentKey> verified=EnrollmentKey.available(activity.app.deviceSupport.report());
+                if(restored!=null)enrollmentKey=restored;
+                else if(verified.stream().anyMatch(key->key.id.equals(EnrollmentKey.DEFAULT.id)))
+                    enrollmentKey=EnrollmentKey.DEFAULT;
+                else if(verified.isEmpty())
+                    enrollmentKey=activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+                        ?EnrollmentKey.DEFAULT:EnrollmentKey.fromId("rsa-2048-tee");
+                else enrollmentKey=verified.get(0);
+                Button chooseKey=new Button(activity);
+                chooseKey.setAllCaps(false);
+                chooseKey.setText(enrollmentKey.label+"  ▾");
+                form.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
                 form.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
-                RadioButton rsa=new RadioButton(activity);rsa.setId(IdentityChoice.RSA_STRONGBOX);rsa.setText("RSA-2048 — StrongBox");rsa.setTextColor(TEXT);hardware.addView(rsa);
-                rsa.setEnabled(hasStrongBox);if(!hasStrongBox)rsa.setText("RSA-2048 — StrongBox not advertised by this device");
-                form.addView(activity.text("StrongBox provides stronger isolation and resistance to physical attacks, with lower performance and tighter resource limits. TEE uses a hardware-isolated environment on the main processor and generally offers higher performance. Both keep the private key non-exportable and bound to this phone. Keybound verifies the selected security level and never silently falls back. Changing the backing requires a new identity/key.",13,MUTED));
-                RadioButton pq=new RadioButton(activity);pq.setId(IdentityChoice.ML_DSA_TEE);pq.setText("ML-DSA-65 (experimental) — TEE only");pq.setTextColor(TEXT);
-                hardware.addView(pq);
-                boolean hasPq=IdentityStore.supportsPq(activity);
-                if(!hasPq){pq.setEnabled(false);pq.setText("ML-DSA-65 — requires Android 17+ and TEE KeyMint 5+");}
-                hardware.check(IdentityChoice.initial(saved==null?0:saved.getInt("hardware",0),hasStrongBox,hasPq));
-                form.addView(activity.text("ML-DSA-65 creates a separate identity. It requires hardware attestation and never falls back. Android client apps may not support ML-DSA for TLS, even when enrollment works.",13,MUTED));
                 LinearLayout rsaOptions=new LinearLayout(activity);rsaOptions.setOrientation(LinearLayout.VERTICAL);form.addView(rsaOptions);
-                rawRsa=new CheckBox(activity);rawRsa.setText("Try Conscrypt TLS 1.3 compatibility");rawRsa.setTextColor(TEXT);rsaOptions.addView(rawRsa);
+                rawRsa=new CheckBox(activity);rawRsa.setText("Try Conscrypt TLS 1.3 compatibility");rawRsa.setTextColor(TEXT);
                 rawRsa.setChecked(saved!=null&&saved.getBoolean("rsa_raw_compat",false));
-                rsaOptions.addView(activity.text("Experimental. Lets Android’s TLS library format RSA-PSS and use StrongBox for the private-key operation. The key stays non-exportable, but an app you grant access to can use raw RSA with it. Use only for client authentication, never to encrypt data. Android still controls app access. Requires a new key.",13,MUTED));
-                rsaOptions.setVisibility(hardware.getCheckedRadioButtonId()==IdentityChoice.RSA_STRONGBOX?View.VISIBLE:View.GONE);
-                hardware.setOnCheckedChangeListener((g,id)->rsaOptions.setVisibility(id==IdentityChoice.RSA_STRONGBOX?View.VISIBLE:View.GONE));
-                form.addView(activity.text("Key use",18,TEXT));
-                unlocked=new CheckBox(activity);unlocked.setText("Require the phone to be unlocked");unlocked.setTextColor(TEXT);form.addView(unlocked);
+                withInfo(activity,rsaOptions,rawRsa,"Conscrypt TLS 1.3 compatibility",
+                    "Lets Android’s TLS library format RSA-PSS and use StrongBox for the private-key operation. An app you grant access to can use raw RSA with this non-exportable key. This option is for client authentication, not encryption.");
+                rsaOptions.setVisibility(enrollmentKey.supportsRawRsa?View.VISIBLE:View.GONE);
+                chooseKey.setOnClickListener(v->EnrollmentKeyPicker.show(activity,activity.app.deviceSupport,enrollmentKey,key->{
+                    enrollmentKey=key;
+                    chooseKey.setText(key.label+"  ▾");
+                    rsaOptions.setVisibility(key.supportsRawRsa?View.VISIBLE:View.GONE);
+                    if(!key.supportsRawRsa)rawRsa.setChecked(false);
+                }));
+                withInfo(activity,form,activity.text("Key use",18,TEXT),"Key use",
+                    "Both options are off by default. You can combine them, but changing either after creation requires a new key and certificate.");
+                unlocked=new CheckBox(activity);unlocked.setText("Require the phone to be unlocked");unlocked.setTextColor(TEXT);
                 boolean unlockSupported=Build.VERSION.SDK_INT>=35;unlocked.setEnabled(unlockSupported);
                 unlocked.setChecked(unlockSupported&&saved!=null&&saved.getBoolean("use_unlocked",false));
-                form.addView(activity.text(unlockSupported
-                    ?"Blocks signing while locked, with no extra prompt while unlocked. Leave off for background mail sync."
-                    :"Available on Android 15 and later; earlier supported Android versions have known issues with this setting.",13,MUTED));
-                recentAuth=new CheckBox(activity);recentAuth.setText("Require recent authentication");recentAuth.setTextColor(TEXT);form.addView(recentAuth);
+                withInfo(activity,form,unlocked,"Require the phone to be unlocked",unlockSupported
+                    ?"Blocks signing while locked. Leave off for background mail sync while locked."
+                    :"Available on Android 15 and later.");
+                recentAuth=new CheckBox(activity);recentAuth.setText("Require recent authentication");recentAuth.setTextColor(TEXT);
                 recentAuth.setChecked(saved!=null&&saved.getBoolean("use_recent_auth",false));
-                form.addView(activity.text("Signing stops when the timer expires, even if the phone stays unlocked. Unlock with an allowed method or use Authenticate for this key. Chrome and K-9 may fail silently once the window expires.",13,MUTED));
+                withInfo(activity,form,recentAuth,"Require recent authentication",
+                    "Signing stops when the timer expires, even if the phone stays unlocked. Unlock with an accepted method or use Authenticate for this key.");
                 authOptions=new LinearLayout(activity);authOptions.setOrientation(LinearLayout.VERTICAL);form.addView(authOptions);
                 authSeconds=activity.input(authOptions,"Authentication window in seconds",saved==null?"300":saved.getString("use_auth_seconds","300"),304);
                 authSeconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -276,9 +304,7 @@ public final class MainActivity extends Activity {
                 authMethod.setSelection(saved==null?0:saved.getInt("use_auth_index",0));authOptions.addView(authMethod);
                 authOptions.setVisibility(recentAuth.isChecked()?View.VISIBLE:View.GONE);
                 recentAuth.setOnCheckedChangeListener((v,checked)->authOptions.setVisibility(checked?View.VISIBLE:View.GONE));
-                form.addView(activity.text("Both boxes are optional and can be combined. These settings are fixed at key creation; changing them requires a new identity and certificate.",13,MUTED));
                 challenge=activity.input(form,"CA attestation challenge (optional hex)",saved==null?"":saved.getString("challenge",""),303);challenge.setHint("Blank = random challenge");
-                form.addView(activity.text("Creates one new hardware key and its first CSR. Android will ask you to approve the additional identity.",13,MUTED));
             }else form.addView(activity.text("Creates a CSR using this identity’s existing key. Works before the first certificate is issued and for later replacements.",13,MUTED));
             ScrollView scroll=new ScrollView(activity);scroll.addView(form);
             return new AlertDialog.Builder(activity).setTitle(fresh?"Add identity":"Create CSR · "+getArguments().getString("name",""))
@@ -290,7 +316,8 @@ public final class MainActivity extends Activity {
                 MainActivity activity=(MainActivity)getActivity();KeyboundApp app=activity.app;if(activity.occupied()){preview.setText("Wait for the current operation to finish.");return;}
                 String alias=getArguments().getString("alias");
                 if(alias==null){
-                    String label=name.getText().toString().trim(),ch=challenge.getText().toString().trim();int choice=hardware.getCheckedRadioButtonId();boolean rsa=choice==IdentityChoice.RSA_STRONGBOX,sb=choice==IdentityChoice.EC_STRONGBOX||rsa,pq=choice==IdentityChoice.ML_DSA_TEE;
+                    String label=name.getText().toString().trim(),ch=challenge.getText().toString().trim();
+                    final EnrollmentKey key=enrollmentKey;
                     KeyUse use;
                     try{
                         int seconds=recentAuth.isChecked()?Integer.parseInt(authSeconds.getText().toString().trim()):0;
@@ -300,9 +327,9 @@ public final class MainActivity extends Activity {
                     }catch(IllegalArgumentException ex){
                         authSeconds.setError("Enter 1 to 86400 seconds.");authSeconds.requestFocus();return;
                     }
-                    boolean raw=rsa&&rawRsa.isChecked();
+                    boolean raw=key.supportsRawRsa&&rawRsa.isChecked();
                     app.run("Preparing new identity…",()->{
-                        String newAlias=app.catalog.draft(label,subject,sb,ch,pq,rsa,use,raw);
+                        String newAlias=app.catalog.draft(label,subject,key,ch,use,raw);
                         app.main.post(()->{app.selectedAlias=newAlias;app.requestApproval(newAlias);});return "Preparing Android approval for the new identity.";
                     });
                 }else{IdentityStore store=app.catalog.store(alias);app.runForExport("Creating CSR for CN="+subject.cn()+"…",alias,"csr",()->store.createCsr(subject));}
@@ -323,7 +350,7 @@ public final class MainActivity extends Activity {
         }
         @Override public void onSaveInstanceState(Bundle saved){
             super.onSaveInstanceState(saved);for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
-            if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putInt("hardware",hardware.getCheckedRadioButtonId());
+            if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);
                 saved.putBoolean("rsa_raw_compat",rawRsa.isChecked());saved.putBoolean("use_unlocked",unlocked.isChecked());saved.putBoolean("use_recent_auth",recentAuth.isChecked());
                 saved.putString("use_auth_seconds",authSeconds.getText().toString());saved.putInt("use_auth_index",authMethod.getSelectedItemPosition());}
         }

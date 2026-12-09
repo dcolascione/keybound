@@ -31,8 +31,8 @@ public final class KeyboundApp extends Application {
     }
     Result result;
     ImportReview importReview;
-    WeakReference<Runnable> listener=new WeakReference<>(null);
-    @Override public void onCreate(){super.onCreate();catalog=new IdentityCatalog(this);deviceSupport=new DeviceSupport(this,this::notifyUi);}
+    WeakReference<Runnable> listener=new WeakReference<>(null),supportListener=new WeakReference<>(null);
+    @Override public void onCreate(){super.onCreate();catalog=new IdentityCatalog(this);deviceSupport=new DeviceSupport(this,()->{Runnable update=supportListener.get();if(update!=null)update.run();});}
     interface Task {String run()throws Exception;}
     void notifyUi(){main.post(()->{Runnable r=listener.get();if(r!=null)r.run();});}
     boolean isBusy(){return pending.get()>0;}
@@ -67,7 +67,7 @@ public final class KeyboundApp extends Application {
     private String generateDraft(String alias)throws Exception{
         IdentityStore store=catalog.store(alias);
         CsrSubject subject=CsrSettings.read(store.prefs);
-        String message=store.exists()?store.createCsr(subject):store.generate(subject,store.prefs.getBoolean("strongbox",true),store.prefs.getString("requested_challenge",""),store.prefs.getBoolean("post_quantum",false));
+        String message=store.exists()?store.createCsr(subject):store.generate(subject,EnrollmentKey.fromPreferences(store.prefs),store.prefs.getString("requested_challenge",""));
         boolean csrReady=store.hasSavedCsr();
         main.post(()->{selectedAlias=alias;showResult(message,csrReady?"csr":null,csrReady?alias:null);});return message;
     }

@@ -83,7 +83,7 @@ final class DeviceSupportView extends LinearLayout {
         addView(footer);
     }
 
-    void update(String json,boolean running,String error){
+    void update(String json,boolean running,String error,String progress){
         String date="";
         int warnings=0;
         if(json!=null){
@@ -105,7 +105,8 @@ final class DeviceSupportView extends LinearLayout {
         }
         String caption=running?(date.isEmpty()?"Testing this device…":"Refreshing… Showing results from "+date)
             :date.isEmpty()?"No tests have finished yet.":"Tested "+date;
-        if(warnings>0)caption+="\nSome test keys could not be cleaned up. See exported JSON.";
+        if(running&&progress!=null)caption+="\n"+progress;
+        if(warnings>0)caption+="\nSome checks reported warnings. See exported JSON.";
         if(error!=null)caption+="\n"+error;
         status.setText(caption);
     }
@@ -139,7 +140,7 @@ final class DeviceSupportView extends LinearLayout {
                     selected[i]=at>0?values.get(i).get(at):null;
                 }
                 renderTable();
-            }).setNeutralButton("Everything",(d,w)->{Arrays.fill(selected,null);renderTable();})
+            }).setNeutralButton("Clear filters",(d,w)->{Arrays.fill(selected,null);renderTable();})
             .setNegativeButton("Cancel",null).show();
     }
     private void updateFilterCount(int visible){
@@ -212,8 +213,8 @@ final class DeviceSupportView extends LinearLayout {
             .setPositiveButton("OK",null).show();
     }
     private TextView resultCell(String profile,String backend,Result result){
-        String label=result.passed?"Passed":"Failed";
-        TextView cell=text(label,13,result.passed?PASS:FAIL);
+        String label=result.label();
+        TextView cell=text(label,13,result.passed?PASS:result.outcome.equals("fail")?FAIL:MUTED);
         cell.setContentDescription(profile+", "+backend+": "+label);
         return cell;
     }
@@ -262,11 +263,21 @@ final class DeviceSupportView extends LinearLayout {
     }
     private static final class Result {
         final boolean passed;
-        final String detail;
+        final String detail,outcome;
         Result(JSONObject value)throws JSONException{
             passed=value.getBoolean("passed");
             detail=value.getString("detail");
+            outcome=value.optString("outcome",passed?"pass":"fail");
         }
-        String describe(String backend){return backend+" · "+(passed?"Passed":"Failed")+"\n"+detail;}
+        String label(){
+            switch(outcome){
+                case "pass":return "Passed";
+                case "timeout":return "Timed out";
+                case "not_run":return "Not run";
+                case "unavailable":return "Unavailable";
+                default:return "Failed";
+            }
+        }
+        String describe(String backend){return backend+" · "+label()+"\n"+detail;}
     }
 }

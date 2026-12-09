@@ -45,11 +45,23 @@ final class IdentityCatalog {
         if(rawRsa&&!rsa)throw new IllegalArgumentException("Conscrypt compatibility requires RSA StrongBox.");
         if(rsa&&(!strongbox||pq))throw new IllegalArgumentException("RSA-2048 requires StrongBox.");
         if(pq&&strongbox)throw new IllegalArgumentException("ML-DSA-65 requires TEE.");
+        return persistDraft(name,subject,strongbox,challenge,pq,rsa,use,rawRsa,null);
+    }
+    String draft(String name,CsrSubject subject,EnrollmentKey key,String challenge,KeyUse use,
+                 boolean rawRsa)throws Exception{
+        if(rawRsa&&!key.supportsRawRsa)throw new IllegalArgumentException("Conscrypt compatibility requires RSA-2048 StrongBox.");
+        boolean strongbox="StrongBox".equalsIgnoreCase(key.backing);
+        return persistDraft(name,subject,strongbox,challenge,key.postQuantum,strongbox&&"RSA".equalsIgnoreCase(key.algorithm),use,rawRsa,key.id);
+    }
+    private String persistDraft(String name,CsrSubject subject,boolean strongbox,String challenge,boolean pq,
+                                boolean rsa,KeyUse use,boolean rawRsa,String enrollmentKey)throws Exception{
         String compact=challenge.replaceAll("\\s","");
         if(!compact.isEmpty()){int size=Pki.hex(compact).length;if(size<16||size>128)throw new IllegalArgumentException("Attestation challenge must contain 16–128 bytes.");}
         String alias="keybound-"+UUID.randomUUID();
         IdentityStore store=store(alias);
-        if(!CsrSettings.edit(store.prefs,subject).putString("name",name.isEmpty()?subject.defaultLabel():name).putBoolean("strongbox",strongbox).putBoolean("post_quantum",pq).putBoolean("strongbox_rsa",rsa).putString("requested_challenge",compact)
+        android.content.SharedPreferences.Editor draft=CsrSettings.edit(store.prefs,subject);
+        if(enrollmentKey!=null)draft.putString("enrollment_key",enrollmentKey);
+        if(!draft.putString("name",name.isEmpty()?subject.defaultLabel():name).putBoolean("strongbox",strongbox).putBoolean("post_quantum",pq).putBoolean("strongbox_rsa",rsa).putString("requested_challenge",compact)
             .putBoolean("use_unlocked",use.unlocked).putString("use_auth_seconds",Integer.toString(use.seconds))
             .putString("use_auth_method",Integer.toString(use.method)).putBoolean("rsa_raw_compat",rawRsa).commit())
             throw new IOException("Could not save identity details.");

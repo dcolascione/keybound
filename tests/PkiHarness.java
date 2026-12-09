@@ -36,7 +36,15 @@ public final class PkiHarness {
             reject("RSA-PSS public-key mismatch",()->Pki.checkRsaTlsSigning(new KeyPair(rsaOther.getPublic(),rsaPair.getPrivate())));
             reject("RSA CSR public-key mismatch",()->Pki.csr(new KeyPair(rsaOther.getPublic(),rsaPair.getPrivate()),"rsa"));
             rsa.initialize(3072);
-            reject("unexpected RSA key size",()->Pki.csr(rsa.generateKeyPair(),"rsa"));
+            KeyPair rsa3072=rsa.generateKeyPair();
+            if(!"RSA-3072".equals(Pki.keyLabel(rsa3072.getPublic())))throw new AssertionError("RSA size label");checks++;
+            Files.writeString(dir.resolve("rsa-3072.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(rsa3072,"rsa-3072")));
+            KeyPair ed=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            if(!Pki.isEd25519(ed.getPublic())||!"Ed25519".equals(Pki.keyLabel(ed.getPublic())))throw new AssertionError("Ed25519 dispatch");checks++;
+            Files.writeString(dir.resolve("ed25519.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(ed,"ed25519")));
+            KeyPair ec384=p384.generateKeyPair();
+            if(!Pki.isCurve(ec384.getPublic(),"secp384r1")||!"P-384".equals(Pki.keyLabel(ec384.getPublic())))throw new AssertionError("P-384 dispatch");checks++;
+            Files.writeString(dir.resolve("p384.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(ec384,"p384")));
             byte[] rsaReq=Pki.csr(rsaPair,"rsa-test");
             Pki.DerReader seq=new Pki.DerReader(new Pki.DerReader(rsaReq).read(0x30));
             seq.read(0x30);

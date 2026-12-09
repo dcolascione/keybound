@@ -77,6 +77,11 @@ public final class PolicyHarness {
    boolean invalid=false;try{catalog.draft("Invalid",rich,mode[0],"",mode[1],true);}catch(IllegalArgumentException expected){invalid=true;}
    check(invalid,"Accepted RSA without StrongBox or together with ML-DSA");
   }
+  check(EnrollmentKey.fromPreferences(catalog.store(rsa).prefs)==EnrollmentKey.DEFAULT,"Lost legacy RSA selection");
+  check("p-256-tee".equals(EnrollmentKey.fromPreferences(catalog.store(second).prefs).id),"Lost legacy TEE selection");
+  EnrollmentKey p384=EnrollmentKey.fromId("p-384-tee");
+  String modern=catalog.draft("P-384",rich,p384,"",KeyUse.DEFAULT,false);
+  check(EnrollmentKey.fromPreferences(catalog.store(modern).prefs)==p384,"Lost canonical enrollment selection");
   // Approval cancellation must never generate a key; a successful approval must use the approved alias.
   KeyboundApp app=new KeyboundApp();app.onCreate();
   try{

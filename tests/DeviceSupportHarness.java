@@ -10,7 +10,37 @@ public final class DeviceSupportHarness {
         if (!ok) throw new AssertionError(failure);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        DeviceSupport.ProbeLane lane = new DeviceSupport.ProbeLane("timeout-test");
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var released = new java.util.concurrent.CountDownLatch(1);
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        try {
+            lane.run(() -> {
+                entered.countDown();
+                try { released.await(); return "late"; }
+                finally { finished.countDown(); }
+            }, 30);
+            throw new AssertionError("A stuck provider did not time out");
+        } catch (java.util.concurrent.TimeoutException expected) {
+            require(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "Provider was never called");
+            try {
+                lane.run(() -> "overlap", 30);
+                throw new AssertionError("Started a second check in a blocked backend");
+            } catch (java.util.concurrent.TimeoutException blocked) {
+                require(blocked.getMessage().contains("Previous check"), "Lost blocked-backend detail");
+            }
+        } finally {
+            released.countDown();
+        }
+        require(finished.await(2, java.util.concurrent.TimeUnit.SECONDS), "Provider did not finish cleanup");
+        boolean recovered = false;
+        for (int i = 0; i < 100 && !recovered; ++i) {
+            try { recovered = "ok".equals(lane.run(() -> "ok", 1000)); }
+            catch (java.util.concurrent.TimeoutException blocked) { Thread.sleep(10); }
+        }
+        require(recovered, "Refresh could not retry an unblocked provider");
+
         SharedPreferences cache = new SharedPreferences();
         String fingerprint = DeviceSupport.fingerprint("android-1", 15, 100);
         ArrayDeque<Runnable> worker = new ArrayDeque<>(), main = new ArrayDeque<>();
@@ -55,6 +85,14 @@ public final class DeviceSupportHarness {
         main.remove().run();
         require(!failing.running() && failing.error().contains("Keystore unavailable"), "Lost diagnostic failure");
         require(fingerprint.equals(cache.getString("fingerprint", "")), "Cached a failed whole-device scan");
+
+        DeviceSupport incompatible = new DeviceSupport(cache, "linkage", worker::add, main::add,
+            () -> { throw new NoClassDefFoundError("provider feature"); }, () -> {});
+        incompatible.start(false);
+        worker.remove().run();
+        main.remove().run();
+        require(!incompatible.running() && incompatible.error().contains("provider feature"),
+            "Incompatible provider left scan permanently active");
         var profiles = DeviceSupport.profiles(java.util.Set.of("HmacSHA3-256"));
         require(profiles.stream().anyMatch(p -> p.algorithm.equals("HmacSHA3-256")),
             "Runtime MAC discovery did not create a test");

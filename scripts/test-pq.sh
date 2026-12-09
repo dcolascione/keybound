@@ -8,6 +8,9 @@ trap 'rm -rf "$d"' EXIT
 javac -cp "$BCPROV_JAR" -d "$d/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PostQuantumHarness.java
 cp="$d/classes:$BCPROV_JAR"
 java -cp "$cp" dev.keybound.app.PostQuantumHarness "$d"
+for variant in 44 65 87; do
+    openssl req -in "$d/ML-DSA-$variant.csr" -verify -noout
+done
 openssl req -in "$d/pq.csr" -verify -noout
 openssl req -in "$d/pq.csr" -pubkey -noout | openssl pkey -pubin -outform DER > "$d/openssl.spki"
 cmp "$d/pq.spki" "$d/openssl.spki"

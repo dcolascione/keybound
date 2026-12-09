@@ -14,11 +14,13 @@ final class TlsProbe {
         PrivateKey key=KeyChain.getPrivateKey(context,keyAlias);
         X509Certificate[] chain=KeyChain.getCertificateChain(context,keyAlias);
         if(key==null || chain==null || chain.length==0)throw new GeneralSecurityException("No KeyChain identity available.");
-        boolean pq=Pki.isMlDsa65(chain[0].getPublicKey()),rsa=Pki.isRsa2048(chain[0].getPublicKey());
+        PublicKey publicKey=chain[0].getPublicKey();
+        String pq=Pki.mlDsaName(publicKey);
+        boolean rsa=Pki.isRsa(publicKey),ed25519=Pki.isEd25519(publicKey);
         X509KeyManager manager=new X509KeyManager(){
             public String chooseClientAlias(String[] types,Principal[] issuers,Socket socket){if(types!=null)for(String type:types)if(matches(type))return keyAlias;return null;}
             public String[] getClientAliases(String type,Principal[] issuers){return matches(type)?new String[]{keyAlias}:null;}
-            private boolean matches(String type){return pq?(Pki.ML_DSA_65.equalsIgnoreCase(type)||"ML-DSA".equalsIgnoreCase(type)):(rsa?"RSA":"EC").equalsIgnoreCase(type);}
+            private boolean matches(String type){return pq!=null?(pq.equalsIgnoreCase(type)||"ML-DSA".equalsIgnoreCase(type)):ed25519?("Ed25519".equalsIgnoreCase(type)||"EdDSA".equalsIgnoreCase(type)):(rsa?"RSA":"EC").equalsIgnoreCase(type);}
             public X509Certificate[] getCertificateChain(String alias){return keyAlias.equals(alias)?chain:null;}
             public PrivateKey getPrivateKey(String alias){return keyAlias.equals(alias)?key:null;}
             public String[] getServerAliases(String t,Principal[] i){return null;}

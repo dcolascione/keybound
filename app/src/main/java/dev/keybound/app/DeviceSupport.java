@@ -17,33 +17,42 @@ import java.time.Instant;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.*;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Executor;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /** Local crypto probes. These aliases never enter KeyChain or its grants. */
 final class DeviceSupport {
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String PREFIX = "dev.keybound.app.device-support.";
-    private static final int PROBE_VERSION = 4;
+    private static final int PROBE_VERSION = 5;
+    private static final long PROBE_TIMEOUT_MS = 20_000;
 
     private final SharedPreferences cache;
     private final String fingerprint;
     private final Executor worker;
-    private final java.util.concurrent.Callable<String> scanner;
+    interface Scanner { String run(Consumer<String> progress) throws Exception; }
+    private final Scanner scanner;
     private final Executor main;
     private final Runnable changed;
     private boolean running;
     private String report;
     private String error;
+    private String progress;
 
     DeviceSupport(Context context, Runnable changed) {
         this(context.getSharedPreferences("device-support", Context.MODE_PRIVATE),
             buildFingerprint(context), Executors.newSingleThreadExecutor(), context.getMainExecutor(),
-            DeviceSupport::scan, changed);
+            new Runner(context), changed);
     }
 
     DeviceSupport(SharedPreferences cache, String fingerprint, Executor worker, Executor main,
-                  java.util.concurrent.Callable<String> scanner, Runnable changed) {
+                  Callable<String> scanner, Runnable changed) {
+        this(cache, fingerprint, worker, main, progress -> scanner.call(), changed);
+    }
+
+    private DeviceSupport(SharedPreferences cache, String fingerprint, Executor worker, Executor main,
+                          Scanner scanner, Runnable changed) {
         this.cache = cache;
         this.fingerprint = fingerprint;
         this.worker = worker;
@@ -72,20 +81,25 @@ final class DeviceSupport {
     boolean running() { return running; }
     String report() { return report; }
     String error() { return error; }
+    String progress() { return progress; }
 
     // Called only on the UI thread. Dedupe across Activity recreation.
     void start(boolean force) {
         if (running || (!force && report != null)) return;
         running = true;
         error = null;
+        progress = null;
         changed.run();
         worker.execute(() -> {
             String result;
             boolean completed;
             try {
-                result = scanner.call();
+                result = scanner.run(step -> main.execute(() -> {
+                    progress = step;
+                    changed.run();
+                }));
                 completed = true;
-            } catch (Exception e) {
+            } catch (Exception | LinkageError e) {
                 result = "Could not run device checks: " + describe(e);
                 completed = false;
             }
@@ -93,6 +107,7 @@ final class DeviceSupport {
             final boolean cacheable = completed;
             main.execute(() -> {
                 running = false;
+                progress = null;
                 if (cacheable) {
                     report = text;
                     cache.edit().putString("fingerprint", fingerprint).putString("report", text).apply();
@@ -104,63 +119,154 @@ final class DeviceSupport {
         });
     }
 
-    private static String scan() throws Exception {
-        KeyStore keys = KeyStore.getInstance(PROVIDER);
-        keys.load(null);
-        JSONArray warnings = new JSONArray();
-        // Recover temporary aliases left by a process death, not identity aliases.
-        for (String alias : Collections.list(keys.aliases())) {
-            if (!alias.startsWith(PREFIX)) continue;
-            try { keys.deleteEntry(alias); }
-            catch (KeyStoreException e) {
-                warnings.put("Could not remove an earlier test key: " + describe(e));
+    // A hardware operation can outlive a timeout. Keep one lane per backend, and
+    // never start a duplicate in a lane until the previous operation has returned.
+    static final class ProbeLane {
+        private final ExecutorService executor;
+        private final AtomicBoolean busy = new AtomicBoolean();
+        ProbeLane(String name) {
+            executor = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "keybound-probe-" + name);
+                t.setDaemon(true);
+                return t;
+            });
+        }
+
+        <T> T run(Callable<T> task, long timeoutMs) throws Exception {
+            if (!busy.compareAndSet(false, true)) throw new TimeoutException("Previous check is still blocked");
+            Future<T> result = executor.submit(() -> {
+                try { return task.call(); }
+                finally { busy.set(false); }
+            });
+            try {
+                // Do not cancel: allow the operation to finish and clean up its test aliases.
+                return result.get(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof Exception) throw (Exception) cause;
+                if (cause instanceof LinkageError) throw (LinkageError) cause;
+                throw e;
             }
         }
-        Provider provider = Security.getProvider(PROVIDER);
-        Set<String> advertised = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        if (provider != null) {
-            for (Provider.Service service : provider.getServices()) {
-                if ("KeyPairGenerator".equals(service.getType()) || "KeyGenerator".equals(service.getType())) advertised.add(service.getAlgorithm());
+    }
+
+    private static final class Runner implements Scanner {
+        private final boolean strongBox;
+        private final EnumMap<Backend, ProbeLane> lanes = new EnumMap<>(Backend.class);
+        private boolean cleaned;
+
+        Runner(Context context) {
+            strongBox = context.getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_STRONGBOX_KEYSTORE);
+            for (Backend backend : Backend.values()) lanes.put(backend, new ProbeLane(backend.name()));
+        }
+
+        private static KeyStore openStore() throws Exception {
+            KeyStore keys = KeyStore.getInstance(PROVIDER);
+            keys.load(null);
+            return keys;
+        }
+
+        private List<String> cleanPriorKeys() throws Exception {
+            List<String> warnings = new ArrayList<>();
+            KeyStore keys = openStore();
+            for (String alias : Collections.list(keys.aliases())) {
+                if (!alias.startsWith(PREFIX)) continue;
+                try { keys.deleteEntry(alias); }
+                catch (KeyStoreException e) {
+                    warnings.add("Could not remove an earlier test key: " + describe(e));
+                }
             }
+            return warnings;
         }
-        // These are framework names, not a list of what either backend implements.
-        for (Field field : KeyProperties.class.getFields()) {
-            if (!field.getName().startsWith("KEY_ALGORITHM_") || field.getType() != String.class) continue;
-            String name = (String) field.get(null);
-            advertised.add(name);
+
+        @Override public String run(Consumer<String> progress) throws Exception {
+            JSONArray warnings = new JSONArray();
+            EnumSet<Backend> stalled = EnumSet.noneOf(Backend.class);
+            if (!cleaned) {
+                // Do this at most once per app process, before this process issues any test keys.
+                cleaned = true;
+                progress.accept("Opening Android KeyStore");
+                try {
+                    for (String warning : lanes.get(Backend.TEE).run(this::cleanPriorKeys, PROBE_TIMEOUT_MS)) {
+                        warnings.put(warning);
+                    }
+                } catch (TimeoutException e) {
+                    stalled.add(Backend.TEE);
+                    stalled.add(Backend.STRONGBOX);
+                    warnings.put("Android KeyStore did not respond during test-key cleanup.");
+                } catch (Exception | LinkageError e) {
+                    warnings.put("Could not clean earlier test keys: " + describe(e));
+                }
+            }
+            Provider provider = Security.getProvider(PROVIDER);
+            Set<String> advertised = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            if (provider != null) {
+                for (Provider.Service service : provider.getServices()) {
+                    if ("KeyPairGenerator".equals(service.getType()) || "KeyGenerator".equals(service.getType())) advertised.add(service.getAlgorithm());
+                }
+            }
+            // These are framework names, not a list of what either backend implements.
+            for (Field field : KeyProperties.class.getFields()) {
+                if (!field.getName().startsWith("KEY_ALGORITHM_") || field.getType() != String.class) continue;
+                String name = (String) field.get(null);
+                if (name != null) advertised.add(name);
+            }
+            List<Profile> profiles = profiles(advertised);
+            Set<String> withoutTest = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            withoutTest.addAll(advertised);
+            for (Profile profile : profiles) {
+                withoutTest.remove(profile.algorithm);
+            }
+            withoutTest.remove("ML-DSA"); // Public alias for ML-DSA-65.
+            withoutTest.remove("EC");
+            withoutTest.remove("Ed25519");
+            withoutTest.remove("X25519");
+            JSONArray results = new JSONArray();
+            int row = 0;
+            for (Profile profile : profiles) {
+                int position = ++row;
+                JSONObject result = new JSONObject()
+                    .put("profile", profile.label)
+                    .put("operation", profile.kind.name().toLowerCase(Locale.ROOT))
+                    .put("algorithm", profile.family())
+                    .put("pq_category", profile.pqCategory())
+                    .put("key_size_bits", profile.keyBits()==0?JSONObject.NULL:profile.keyBits());
+                for (Backend backend : Backend.values()) {
+                    ProbeResult tested;
+                    if (backend == Backend.STRONGBOX && !strongBox) {
+                        tested = new ProbeResult(false, null, "This device does not advertise StrongBox.", "unavailable");
+                    } else if (stalled.contains(backend)) {
+                        tested = new ProbeResult(false, null, "Not run because a previous check timed out. Use Refresh to retry.", "not_run");
+                    } else {
+                        progress.accept(position + "/" + profiles.size() + " · " + profile.label + " · " + backend.label);
+                        try {
+                            tested = lanes.get(backend).run(() ->
+                                probe(backend == Backend.SOFTWARE ? null : openStore(), profile, backend),
+                                PROBE_TIMEOUT_MS);
+                        } catch (TimeoutException e) {
+                            stalled.add(backend);
+                            warnings.put(backend.label + " did not finish all checks. Use Refresh to retry.");
+                            tested = new ProbeResult(false, null, "Check timed out after " + PROBE_TIMEOUT_MS/1000 + " seconds.", "timeout");
+                        } catch (Exception | LinkageError e) {
+                            tested = new ProbeResult(false, null, describe(e));
+                        }
+                    }
+                    result.put(backend.name().toLowerCase(Locale.ROOT), tested.json());
+                }
+                results.put(result);
+            }
+            JSONArray notTested = new JSONArray();
+            for (String name : withoutTest) {
+                notTested.put(new JSONObject().put("algorithm", name)
+                    .put("reason", "Advertised by Android; no matching test profile in Keybound."));
+            }
+            return new JSONObject().put("schema_version", 3)
+                .put("tested_at", Instant.now().toString()).put("android_api", Build.VERSION.SDK_INT)
+                .put("scope", "App-private cryptographic operations.")
+                .put("profiles", results).put("not_tested", notTested).put("warnings", warnings)
+                .toString(2);
         }
-        List<Profile> profiles = profiles(advertised);
-        Set<String> withoutTest = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        withoutTest.addAll(advertised);
-        for (Profile profile : profiles) {
-            withoutTest.remove(profile.algorithm);
-        }
-        withoutTest.remove("ML-DSA"); // Public alias for ML-DSA-65.
-        withoutTest.remove("EC");
-        withoutTest.remove("Ed25519");
-        withoutTest.remove("X25519");
-        JSONArray results = new JSONArray();
-        for (Profile profile : profiles) {
-            results.put(new JSONObject()
-                .put("profile", profile.label)
-                .put("operation", profile.kind.name().toLowerCase(Locale.ROOT))
-                .put("algorithm", profile.family())
-                .put("pq_category", profile.pqCategory())
-                .put("key_size_bits", profile.keyBits()==0?JSONObject.NULL:profile.keyBits())
-                .put("tee", probe(keys, profile, Backend.TEE).json())
-                .put("strongbox", probe(keys, profile, Backend.STRONGBOX).json())
-                .put("software", probe(null, profile, Backend.SOFTWARE).json()));
-        }
-        JSONArray notTested = new JSONArray();
-        for (String name : withoutTest) {
-            notTested.put(new JSONObject().put("algorithm", name)
-                .put("reason", "Advertised by Android; no matching test profile in Keybound."));
-        }
-        return new JSONObject().put("schema_version", 3)
-            .put("tested_at", Instant.now().toString()).put("android_api", Build.VERSION.SDK_INT)
-            .put("scope", "App-private cryptographic operations.")
-            .put("profiles", results).put("not_tested", notTested).put("warnings", warnings)
-            .toString(2);
     }
 
     enum Kind { SIGN, AGREE, CIPHER, MAC }
@@ -407,7 +513,7 @@ final class DeviceSupport {
                 }
                 default: throw new AssertionError(profile.kind);
             }
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
             detail = describe(e);
         }
         if(keys!=null){
@@ -421,14 +527,18 @@ final class DeviceSupport {
 
     static final class ProbeResult {
         final boolean passed;
-        final String backing, detail;
+        final String backing, detail, outcome;
         ProbeResult(boolean passed, String backing, String detail) {
+            this(passed, backing, detail, passed ? "pass" : "fail");
+        }
+        ProbeResult(boolean passed, String backing, String detail, String outcome) {
             this.passed = passed;
+            this.outcome = outcome;
             this.backing = backing;
             this.detail = detail;
         }
         JSONObject json() throws org.json.JSONException {
-            return new JSONObject().put("passed", passed)
+            return new JSONObject().put("passed", passed).put("outcome", outcome)
                 .put("backing", backing == null ? JSONObject.NULL : backing).put("detail", detail);
         }
     }
@@ -442,7 +552,7 @@ final class DeviceSupport {
         }
     }
 
-    private static String describe(Exception error) {
+    private static String describe(Throwable error) {
         Throwable reason = error.getCause() == null ? error : error.getCause();
         String detail = reason.getMessage();
         if (detail == null) return reason.getClass().getSimpleName();

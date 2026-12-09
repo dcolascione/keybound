@@ -6,10 +6,14 @@ A native Android 12+ app for multiple hardware-backed client identities in the *
 
 The **Keybound** workflow runs on every push to `main` and can also be
 dispatched manually from `main`. It assembles an unsigned APK in one job
-and signs it in a separate job that does not check out or run repository
-build code. The output is the `Keybound` run artifact containing
-`Keybound.apk`, `SHA256SUMS`, and `Keybound.apk.sigstore.json`. It does not
-publish a GitHub Release.
+smoke-tests the Device Support UI in an Android emulator, then signs in a
+separate job that does not check out or run repository build code.
+
+Install [Keybound.apk](https://github.com/dcolascione/keybound/releases/latest/download/Keybound.apk)
+from [GitHub Releases](https://github.com/dcolascione/keybound/releases/latest).
+The checksum and attestation bundle are separate downloads. The first passing
+build of each app version is published; later builds of that version do not
+replace its release assets.
 
 For a one-time setup, create `apk-release` in **Settings → Environments** and
 restrict deployments to the `main` branch. Use the original release keystore
@@ -128,9 +132,9 @@ The in-app signing check is not a handshake; an Android TLS client that needs
 raw RSA rather than a provider-backed RSA-PSS operation may not work.
 Physical phone, Chrome and K-9 compatibility have not been tested.
 
-## Experimental post-quantum enrollment in 0.4.0
+## Post-quantum enrollment
 
-In **Add identity**, select **ML-DSA-65 (experimental) — TEE only**. The option
+In **Add identity**, select **ML-DSA-65 — TEE**. The option
 requires Android 17 (API 37) and the hardware Keystore feature version 500
 (KeyMint 5) or later. This does not mean StrongBox support. The option is
 disabled when the device does not advertise the minimum prerequisites.

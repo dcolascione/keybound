@@ -13,27 +13,65 @@ import java.util.*;
 public final class Pki {
     private Pki() {}
     static final String ML_DSA_65 = "ML-DSA-65";
-    private static final byte[] ML_DSA_65_OID = hex("608648016503040312");
-    static boolean isMlDsa65(PublicKey key) throws CertificateException {
+    private static byte[] mlDsaOid(String name) {
+        switch(name){
+            case "ML-DSA-44": return hex("608648016503040311");
+            case "ML-DSA-65": return hex("608648016503040312");
+            case "ML-DSA-87": return hex("608648016503040313");
+            default: throw new IllegalArgumentException(name);
+        }
+    }
+    static String mlDsaName(PublicKey key) throws CertificateException {
         DerReader spki = new DerReader(new DerReader(key.getEncoded()).read(0x30));
         DerReader alg = new DerReader(spki.read(0x30));
-        if (!Arrays.equals(alg.read(0x06), ML_DSA_65_OID)) return false;
-        byte[] bits = spki.read(0x03);
-        if (alg.offset != alg.bytes.length || bits.length != 1953 || bits[0] != 0 || spki.offset != spki.bytes.length)
-            throw new CertificateException("Invalid ML-DSA-65 SubjectPublicKeyInfo.");
+        byte[] oid=alg.read(0x06);
+        String[] names={"ML-DSA-44","ML-DSA-65","ML-DSA-87"};
+        int[] size={1312,1952,2592};
+        for(int i=0;i<names.length;i++){
+            if(!Arrays.equals(oid,mlDsaOid(names[i])))continue;
+            byte[] bits=spki.read(0x03);
+            if(alg.offset!=alg.bytes.length||bits.length!=size[i]+1||bits[0]!=0||spki.offset!=spki.bytes.length)
+                throw new CertificateException("Invalid "+names[i]+" SubjectPublicKeyInfo.");
+            return names[i];
+        }
+        return null;
+    }
+    static boolean isMlDsa65(PublicKey key) throws CertificateException {
+        return ML_DSA_65.equals(mlDsaName(key));
+    }
+    private static final byte[] ED25519_OID=hex("2b6570");
+    static boolean isEd25519(PublicKey key) throws CertificateException {
+        DerReader spki=new DerReader(new DerReader(key.getEncoded()).read(0x30));
+        DerReader alg=new DerReader(spki.read(0x30));
+        if(!Arrays.equals(alg.read(0x06),ED25519_OID))return false;
+        byte[] bits=spki.read(0x03);
+        if(alg.offset!=alg.bytes.length||bits.length!=33||bits[0]!=0||spki.offset!=spki.bytes.length)
+            throw new CertificateException("Invalid Ed25519 SubjectPublicKeyInfo.");
         return true;
     }
+    static boolean isRsa(PublicKey key) {
+        return key instanceof RSAPublicKey && "RSA".equalsIgnoreCase(key.getAlgorithm());
+    }
     static boolean isRsa2048(PublicKey key) {
-        return key instanceof RSAPublicKey && ((RSAPublicKey)key).getModulus().bitLength()==2048
-            && java.security.spec.RSAKeyGenParameterSpec.F4.equals(((RSAPublicKey)key).getPublicExponent())
-            && "RSA".equalsIgnoreCase(key.getAlgorithm());
+        return isRsa(key)&&((RSAPublicKey)key).getModulus().bitLength()==2048
+            && java.security.spec.RSAKeyGenParameterSpec.F4.equals(((RSAPublicKey)key).getPublicExponent());
     }
     static String keyLabel(PublicKey key) throws CertificateException {
-        return isMlDsa65(key) ? ML_DSA_65 : isRsa2048(key) ? "RSA-2048" : "P-256";
+        if(isRsa(key))return "RSA-"+((RSAPublicKey)key).getModulus().bitLength();
+        String pq=mlDsaName(key);
+        if(pq!=null)return pq;
+        if(isEd25519(key))return "Ed25519";
+        if(key instanceof java.security.interfaces.ECPublicKey){
+            java.security.spec.ECParameterSpec params=((java.security.interfaces.ECPublicKey)key).getParams();
+            if(params!=null)return "P-"+params.getCurve().getField().getFieldSize();
+        }
+        return key.getAlgorithm();
     }
     static String signatureAlgorithm(PublicKey key) throws GeneralSecurityException {
-        if (isMlDsa65(key)) return ML_DSA_65;
-        if (isRsa2048(key)) return "SHA256withRSA";
+        if (isRsa(key)) return "SHA256withRSA";
+        String pq=mlDsaName(key);
+        if(pq!=null)return pq;
+        if(isEd25519(key))return "Ed25519";
         if ("EC".equalsIgnoreCase(key.getAlgorithm())) return "SHA256withECDSA";
         throw new GeneralSecurityException("Unsupported identity key: " + key.getAlgorithm());
     }
@@ -48,12 +86,13 @@ public final class Pki {
         return signature;
     }
     private static final String ATTESTATION_OID = "1.3.6.1.4.1.11129.2.1.17";
-    static boolean isP256(PublicKey key){
+    static boolean isP256(PublicKey key){return isCurve(key,"secp256r1");}
+    static boolean isCurve(PublicKey key,String curve){
         if(!(key instanceof java.security.interfaces.ECPublicKey))return false;
         // Match the named curve parameters, not just a 256-bit field size.
         try{
             AlgorithmParameters params=AlgorithmParameters.getInstance("EC");
-            params.init(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            params.init(new java.security.spec.ECGenParameterSpec(curve));
             java.security.spec.ECParameterSpec expected=params.getParameterSpec(java.security.spec.ECParameterSpec.class);
             java.security.spec.ECParameterSpec actual=((java.security.interfaces.ECPublicKey)key).getParams();
             return actual!=null && expected.getCurve().equals(actual.getCurve())
@@ -74,9 +113,11 @@ public final class Pki {
     static byte[] csr(KeyPair pair,CsrSubject subject,boolean dedicatedClient) throws Exception {
         byte[] info = der(0x30, join(hex("020100"), subject.subjectDer(), pair.getPublic().getEncoded(), subject.attributesDer(dedicatedClient)));
         byte[] signature = signAndVerify(pair, info);
-        // RSA sha256WithRSAEncryption uses DER NULL; EC and ML-DSA omit parameters.
-        byte[] algorithm = isRsa2048(pair.getPublic()) ? hex("300d06092a864886f70d01010b0500")
-            : der(0x30,der(0x06,isMlDsa65(pair.getPublic()) ? ML_DSA_65_OID : hex("2a8648ce3d040302")));
+        // RSA sha256WithRSAEncryption uses DER NULL; EC, Ed25519 and ML-DSA omit parameters.
+        PublicKey key=pair.getPublic();
+        String pq=mlDsaName(key);
+        byte[] algorithm = isRsa(key) ? hex("300d06092a864886f70d01010b0500")
+            : der(0x30,der(0x06,pq!=null?mlDsaOid(pq):isEd25519(key)?ED25519_OID:hex("2a8648ce3d040302")));
         return der(0x30, join(info, algorithm, der(0x03, join(new byte[]{0}, signature))));
     }
     static void checkRsaTlsSigning(KeyPair pair) throws GeneralSecurityException {

@@ -53,13 +53,10 @@ final class IdentityStore {
         return ((mask&KeyProperties.AUTH_DEVICE_CREDENTIAL)!=0?KeyUse.PIN:0)
             | ((mask&KeyProperties.AUTH_BIOMETRIC_STRONG)!=0?KeyUse.BIOMETRIC:0);
     }
-    String generate(CsrSubject subject, boolean strongbox, String challengeHex, boolean pq) throws Exception {
+    String generate(CsrSubject subject, EnrollmentKey key, String challengeHex) throws Exception {
         if(!managed())throw new SecurityException("Approve credential management first.");
         if(exists())throw new IllegalStateException("An identity already exists. Use Create CSR to keep its key.");
-        boolean rsa=prefs.getBoolean("strongbox_rsa",false);
-        if(rsa&&(!strongbox||pq))throw new GeneralSecurityException("RSA-2048 requires StrongBox. No key was generated.");
-        if(pq&&(strongbox||!supportsPq(context)))
-            throw new GeneralSecurityException("ML-DSA-65 requires Android 17 or later and TEE KeyMint 5 or later. No key was generated.");
+        boolean strongbox=key.strongBox,rsa="RSA".equals(key.algorithm),ecdsa="EC".equals(key.algorithm);
         if(strongbox && !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
             throw new GeneralSecurityException("This device does not advertise StrongBox. Choose TEE explicitly if desired.");
         KeyUse use=configuredKeyUse();
@@ -83,42 +80,47 @@ final class IdentityStore {
             .setAttestationChallenge(challenge).setIsStrongBoxBacked(strongbox);
         if(use.unlocked)builder.setUnlockedDeviceRequired(true);
         if(use.seconds>0)builder.setUserAuthenticationRequired(true).setUserAuthenticationParameters(use.seconds,androidAuth(use.method));
-        if(rsa)builder.setAlgorithmParameterSpec(new RSAKeyGenParameterSpec(2048,RSAKeyGenParameterSpec.F4))
+        if(rsa)builder.setAlgorithmParameterSpec(new RSAKeyGenParameterSpec(key.bits,RSAKeyGenParameterSpec.F4))
             .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_NONE)
             .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,KeyProperties.SIGNATURE_PADDING_RSA_PSS);
-        else if(!pq)builder.setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+        else if(ecdsa)builder.setAlgorithmParameterSpec(new ECGenParameterSpec(key.curve))
             .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_NONE);
+        else if("Ed25519".equals(key.algorithm))builder.setAlgorithmParameterSpec(new ECGenParameterSpec(key.curve))
+            .setDigests(KeyProperties.DIGEST_NONE);
         if(rawRsaRequested()){
-            if(!rsa)throw new GeneralSecurityException("Conscrypt compatibility requires a new StrongBox RSA key.");
+            if(!key.supportsRawRsa)throw new GeneralSecurityException("Conscrypt compatibility requires a new RSA-2048 StrongBox key.");
             // Android's private-key Cipher.ENCRYPT_MODE maps to SIGN on this path.
             // Do not authorize PURPOSE_DECRYPT (or PURPOSE_ENCRYPT).
             builder.setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE);
         }
-        AttestedKeyPair attested=dpm.generateKeyPair(null,pq?Pki.ML_DSA_65:rsa?KeyProperties.KEY_ALGORITHM_RSA:KeyProperties.KEY_ALGORITHM_EC,builder.build(),0);
+        AttestedKeyPair attested=dpm.generateKeyPair(null,key.generator,builder.build(),0);
         if(attested==null)throw new GeneralSecurityException("Android could not generate/attest the key. No software fallback was attempted. Check device attestation provisioning and connectivity.");
         try {
             KeyPair pair=attested.getKeyPair();
             List<java.security.cert.Certificate> chain=attested.getAttestationRecord();
             if(chain==null || chain.isEmpty())throw new GeneralSecurityException("No attestation record returned.");
-            if(!(pq?Pki.isMlDsa65(pair.getPublic()):rsa?Pki.isRsa2048(pair.getPublic()):"EC".equalsIgnoreCase(pair.getPublic().getAlgorithm())))throw new GeneralSecurityException("Android returned an unexpected key algorithm.");
+            if(!key.matches(pair.getPublic()))throw new GeneralSecurityException("Android returned an unexpected key algorithm.");
             checkHardware(pair,chain,challenge,strongbox);
             KeyInfo info=keyInfo(pair.getPrivate());
             if(info.isUserAuthenticationRequired()!=(use.seconds>0) ||
                 (use.seconds>0&&(info.getUserAuthenticationValidityDurationSeconds()!=use.seconds ||
                  keyUseMethod(info.getUserAuthenticationType())!=use.method)))
                 throw new GeneralSecurityException("Android did not apply the requested authentication policy.");
-            if(rsa&&!hasDigest(info,KeyProperties.DIGEST_NONE))
-                throw new GeneralSecurityException("This StrongBox did not retain prehashed RSA authorization. No fallback was attempted.");
+            if(key.supportsRawRsa&&!hasDigest(info,KeyProperties.DIGEST_NONE))
+                throw new GeneralSecurityException("StrongBox did not retain prehashed RSA authorization. No fallback was attempted.");
             if(rawRsaRequested())requireRawSignAuthorization(info);
             write("attestation.pem",Pki.pemChain(chain).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             // Credential-manager approval doesn't necessarily open the key's authentication window.
             // Keep the attested hardware key; the user can authenticate and create the CSR afterward.
             if(use.seconds>0)return "Hardware key created. Tap Authenticate for this key, then Create CSR.";
-            if(!pq)checkTlsKey(pair);
+            String tls="";
+            if(rsa||ecdsa)try{checkTlsKey(pair);}catch(GeneralSecurityException|ProviderException e){
+                tls="\nTLS signing self-test did not pass: "+e.getMessage();
+            }
             saveCsr(pair,subject);
             String compatibility=rsa?"\n"+prehashedRsaStatus(pair)+(rawRsaRequested()?
                 "\nRaw RSA bridge self-test passed. Test actual TLS 1.3 mTLS separately.":""):"";
-            return "First CSR created.\nRequested subject:\n"+subject.preview()+"\n\nKey generated in "+(strongbox?"StrongBox":"TEE")+" ("+Pki.keyLabel(pair.getPublic())+"). Export the CSR, have your CA sign it, then import the issued certificate. The enrollment bundle also includes hardware attestation."+compatibility;
+            return "First CSR created.\nRequested subject:\n"+subject.preview()+"\n\nKey generated in "+(strongbox?"StrongBox":"TEE")+" ("+Pki.keyLabel(pair.getPublic())+"). Export the CSR, have your CA sign it, then import the issued certificate. The enrollment bundle also includes hardware attestation."+compatibility+tls;
         } catch(Exception failure) {
             // This key has never been enrolled; do not leave a failed hardware check usable.
             if(!dpm.removeKeyPair(null,keyAlias))failure.addSuppressed(new GeneralSecurityException("Android could not remove the failed key."));
@@ -152,7 +154,7 @@ final class IdentityStore {
             : Arrays.asList(info.getDigests()).contains(KeyProperties.DIGEST_NONE);
     }
     private void checkTlsKey(KeyPair pair) throws Exception {
-        boolean rsa=Pki.isRsa2048(pair.getPublic());
+        boolean rsa=Pki.isRsa(pair.getPublic());
         if(!allowsTls(keyInfo(pair.getPrivate()),rsa))throw new GeneralSecurityException(rsa?"This RSA key does not authorize PSS with SHA-256.":TLS_REPLACEMENT);
         if(rsa){Pki.checkRsaTlsSigning(pair);return;}
         try{Pki.checkTlsSigning(pair);}catch(GeneralSecurityException e){throw new GeneralSecurityException("TLS prehashed-signing check failed: "+e.getMessage(),e);}
@@ -186,7 +188,7 @@ final class IdentityStore {
             throw new GeneralSecurityException("StrongBox did not retain the requested SIGN-only raw RSA authorization.");
     }
     private void saveCsr(KeyPair pair,CsrSubject subject) throws Exception {
-        boolean dedicated=Pki.isRsa2048(pair.getPublic())&&hasRawPadding(keyInfo(pair.getPrivate()));
+        boolean dedicated=Pki.isRsa(pair.getPublic())&&hasRawPadding(keyInfo(pair.getPrivate()));
         if(rawRsaRequested()||dedicated){
             requireRawSignAuthorization(keyInfo(pair.getPrivate()));
             try{Pki.checkRsaRawBridge(pair);}catch(GeneralSecurityException|ProviderException e){
@@ -225,13 +227,15 @@ final class IdentityStore {
             else if(leaf.getNotBefore().after(new Date()))stage="Certificate not yet valid";
         }
         KeyInfo info=keyInfo(pair().getPrivate());int level=info.getSecurityLevel();
-        boolean pq=Pki.isMlDsa65(leaf.getPublicKey()),rsa=Pki.isRsa2048(leaf.getPublicKey()),tls=!pq&&allowsTls(info,rsa);
-        if(pq)stage+=" · ML-DSA-65";else if(rsa)stage+=" · RSA-2048";
-        if(!pq&&!tls)stage+=" · TLS signing not authorized";
+        boolean nativeSignature=Pki.mlDsaName(leaf.getPublicKey())!=null||Pki.isEd25519(leaf.getPublicKey());
+        boolean rsa=Pki.isRsa(leaf.getPublicKey()),tls=!nativeSignature&&allowsTls(info,rsa);
+        String keyLabel=Pki.keyLabel(leaf.getPublicKey());
+        stage+=" · "+keyLabel;
+        if(!nativeSignature&&!tls)stage+=" · TLS signing not authorized";
         String hardware=level==2?"StrongBox":level==1?"TEE":"Unexpected level "+level;
         String expires=installed?new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(leaf.getNotAfter()):"—";
         String subject=installed?leaf.getSubjectX500Principal().getName():"";
-        String details=(pq?"ML-DSA-65: TLS interoperability not verified.":(rsa?(tls?"RSA-PSS/SHA-256 authorized; client TLS interoperability not verified.":"RSA-PSS/SHA-256 not authorized."):(tls?"TLS raw signing authorized (NONE).":"TLS INCOMPATIBLE: "+TLS_REPLACEMENT))+"\nAuthorized digests: "+String.join(", ",info.getDigests()))+"\nAlias: "+keyAlias+"\nRequested subject: "+CsrSettings.read(prefs).preview()+(installed?"\nInstalled subject: "+subject+alternativeNames(leaf)+"\nExpires: "+expires:"")+"\nPublic key SHA-256\n"+Pki.fingerprint(leaf.getPublicKey());
+        String details=(nativeSignature?keyLabel+": TLS interoperability not verified.":(rsa?(tls?"RSA-PSS/SHA-256 authorized; client TLS interoperability not verified.":"RSA-PSS/SHA-256 not authorized."):(tls?"TLS raw signing authorized (NONE).":"TLS INCOMPATIBLE: "+TLS_REPLACEMENT))+"\nAuthorized digests: "+String.join(", ",info.getDigests()))+"\nAlias: "+keyAlias+"\nRequested subject: "+CsrSettings.read(prefs).preview()+(installed?"\nInstalled subject: "+subject+alternativeNames(leaf)+"\nExpires: "+expires:"")+"\nPublic key SHA-256\n"+Pki.fingerprint(leaf.getPublicKey());
         if(rsa)details+="\nPrehashed PKCS#1 signing: "+(hasDigest(info,KeyProperties.DIGEST_NONE)?"authorized":"not authorized on this key; create a new identity for the Conscrypt PKCS#1 path");
         if(rsa)details+="\nConscrypt raw RSA bridge: "+(hasRawPadding(info)?"authorized; use only with this dedicated mTLS identity":"not enabled; requires a new RSA identity")+
             "\nAndroid grants key access to the app you approve in its certificate picker. A grant is not limited to one server.";
@@ -243,7 +247,7 @@ final class IdentityStore {
     }
     String preview(byte[] bytes) throws Exception {
         KeyPair pair=pair(); List<X509Certificate> chain=Pki.clientChain(bytes,pair.getPublic()); X509Certificate leaf=chain.get(0);
-        return "Requested subject: "+CsrSettings.read(prefs).preview()+"\n\nIssued subject: "+leaf.getSubjectX500Principal()+alternativeNames(leaf)+"\nIssuer: "+leaf.getIssuerX500Principal()+"\nExpires: "+leaf.getNotAfter()+"\nCertificates: "+chain.size()+"\n\nThe public key matches this phone. "+(Pki.isMlDsa65(leaf.getPublicKey())?"Import as an experimental KeyChain identity? Client apps may not support ML-DSA.":"Import and enable selection in Chrome, K-9, and other KeyChain apps?");
+        return "Requested subject: "+CsrSettings.read(prefs).preview()+"\n\nIssued subject: "+leaf.getSubjectX500Principal()+alternativeNames(leaf)+"\nIssuer: "+leaf.getIssuerX500Principal()+"\nExpires: "+leaf.getNotAfter()+"\nCertificates: "+chain.size()+"\n\nThe public key matches this phone. "+((Pki.mlDsaName(leaf.getPublicKey())!=null||Pki.isEd25519(leaf.getPublicKey()))?"Import as a KeyChain identity? TLS support depends on the client app.":"Import and enable selection in Chrome, K-9, and other KeyChain apps?");
     }
     private static String alternativeNames(X509Certificate certificate) throws CertificateParsingException {
         StringBuilder text=new StringBuilder();Collection<List<?>> names=certificate.getSubjectAlternativeNames();
@@ -261,7 +265,7 @@ final class IdentityStore {
         if(!dpm.setKeyPairCertificate(null,keyAlias,certificates,true))throw new GeneralSecurityException("Android refused certificate association/user-selectability.");
         write("issued-chain.pem",Pki.pemChain(chain).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         prefs.edit().putBoolean("installed",true).putBoolean("csr_pending",false).commit();
-        return "Certificate installed; Android accepted user-selectable=true. "+(Pki.isMlDsa65(chain.get(0).getPublicKey())
+        return "Certificate installed; Android accepted user-selectable=true. "+((Pki.mlDsaName(chain.get(0).getPublicKey())!=null||Pki.isEd25519(chain.get(0).getPublicKey()))
             ?"Test certificate picker and HTTPS separately; client app interoperability is not established."
             :"Run Test certificate picker, then select the identity in Chrome or K-9.");
     }
@@ -285,9 +289,9 @@ final class IdentityStore {
         if(!keyAlias.equals(alias))throw new GeneralSecurityException("A different certificate was selected: "+alias);
         KeyPair pair=pair();checkLocalHardware(pair);byte[] nonce=new byte[32];new SecureRandom().nextBytes(nonce);
         Pki.signAndVerify(pair,nonce);
-        if(Pki.isMlDsa65(pair.getPublic()))return "System picker returned this identity and ML-DSA-65 signing passed. This was not a TLS handshake.";
+        if(Pki.mlDsaName(pair.getPublic())!=null||Pki.isEd25519(pair.getPublic()))return "System picker returned this identity and "+Pki.keyLabel(pair.getPublic())+" signing passed. This was not a TLS handshake.";
         checkTlsKey(pair);
-        if(Pki.isRsa2048(pair.getPublic())){
+        if(Pki.isRsa(pair.getPublic())){
             String raw="";
             if(hasRawPadding(keyInfo(pair.getPrivate()))){Pki.checkRsaRawBridge(pair);raw=" Raw RSA bridge self-test passed.";}
             return "System picker returned this identity. RSA PKCS#1 v1.5 and RSA-PSS SHA-256 signing passed. "+

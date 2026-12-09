@@ -5,7 +5,9 @@ fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT
 javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PkiHarness.java
 java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness csr "$fixture_dir"
-openssl req -in "$fixture_dir/rsa.csr" -verify -noout
+for profile in rsa rsa-3072 ed25519 p384; do
+    openssl req -in "$fixture_dir/$profile.csr" -verify -noout
+done
 openssl req -in "$fixture_dir/rsa.csr" -pubkey -noout | openssl pkey -pubin -outform DER > "$fixture_dir/rsa-verified.der"
 cmp "$fixture_dir/rsa-public.der" "$fixture_dir/rsa-verified.der"
 openssl req -in "$fixture_dir/rich.csr" -verify -noout

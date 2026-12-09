@@ -23,6 +23,18 @@ public final class PostQuantumHarness {
             return;
         }
         CsrSubject subject=new CsrSubject(Map.of("cn","keybound-pq","dns","device.example.test"));
+        for(int variant:new int[]{44,65,87}){
+            String name="ML-DSA-"+variant;
+            KeyPair additional=KeyPairGenerator.getInstance(name,"BC").generateKeyPair();
+            if(!name.equals(Pki.mlDsaName(additional.getPublic())))throw new AssertionError("Wrong label "+name);
+            byte[] encoded=Pki.csr(additional,subject);
+            Files.writeString(dir.resolve(name+".csr"),Pki.pem("CERTIFICATE REQUEST",encoded),StandardCharsets.US_ASCII);
+            Pki.DerReader seq=new Pki.DerReader(new Pki.DerReader(encoded).read(0x30));
+            seq.read(0x30);
+            Pki.DerReader aid=new Pki.DerReader(seq.read(0x30));
+            if(!Arrays.equals(aid.read(0x06),Pki.hex("6086480165030403"+(variant==44?"11":variant==65?"12":"13")))||aid.offset!=aid.bytes.length)
+                throw new AssertionError("Wrong signature OID or nonempty parameters for "+name);
+        }
         byte[] request=Pki.csr(keys,subject);
         Files.writeString(dir.resolve("pq.csr"),Pki.pem("CERTIFICATE REQUEST",request),StandardCharsets.US_ASCII);
         Files.write(dir.resolve("pq.spki"),keys.getPublic().getEncoded());
