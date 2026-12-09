@@ -51,5 +51,23 @@ cp "$fixture_dir/client.ext" "$fixture_dir/attestation.ext"
 # Synthetic parser fixture only; not an actual trusted Android attestation.
 echo '1.3.6.1.4.1.11129.2.1.17=DER:30:17:02:01:03:0A:01:02:02:01:04:0A:01:02:04:03:01:02:03:04:00:30:00:30:00' >> "$fixture_dir/attestation.ext"
 openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 4 -days 1 -extfile "$fixture_dir/attestation.ext" -out "$fixture_dir/attested.pem" >/dev/null 2>&1
-openssl x509 -req -in "$fixture_dir/phone.csr" -CA "$fixture_dir/ca.pem" -CAkey "$fixture_dir/ca-key.pem" -set_serial 5 -not_before 20000101000000Z -not_after 20000102000000Z -extfile "$fixture_dir/client.ext" -out "$fixture_dir/expired.pem" >/dev/null 2>&1
+# openssl ca supports backdating on OpenSSL 3.0 as well as newer versions.
+touch "$fixture_dir/ca-index.txt"
+printf '05\n' > "$fixture_dir/ca-serial"
+cat > "$fixture_dir/expired-ca.cnf" <<EOF
+[ca]
+default_ca = fixture_ca
+[fixture_ca]
+database = $fixture_dir/ca-index.txt
+serial = $fixture_dir/ca-serial
+new_certs_dir = $fixture_dir
+policy = names
+[names]
+commonName = supplied
+EOF
+{ printf '[client]\n'; cat "$fixture_dir/client.ext"; } > "$fixture_dir/expired.ext"
+openssl ca -batch -config "$fixture_dir/expired-ca.cnf" -cert "$fixture_dir/ca.pem" \
+    -keyfile "$fixture_dir/ca-key.pem" -md sha256 -in "$fixture_dir/phone.csr" \
+    -startdate 20000101000000Z -enddate 20000102000000Z \
+    -extfile "$fixture_dir/expired.ext" -extensions client -preserveDN -notext -out "$fixture_dir/expired.pem" >/dev/null 2>&1
 java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness validate "$fixture_dir"
