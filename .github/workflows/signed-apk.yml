@@ -1,6 +1,8 @@
 name: Signed APK
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -24,6 +26,9 @@ jobs:
         shell: bash
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          bash scripts/test-session.sh
+          bash scripts/test-pki.sh
+          bash scripts/test-device-support.sh
           bash ./gradlew --no-daemon :app:assembleRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -38,6 +43,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: apk-release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -81,6 +90,16 @@ jobs:
             exit 1
           fi
           (cd signed && sha256sum Keybound.apk > SHA256SUMS)
+      - name: Attest the final signed APK
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: signed/Keybound.apk
+      - name: Include the provenance bundle
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp -- "$BUNDLE_PATH" signed/Keybound.apk.sigstore.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Keybound-signed

@@ -4,10 +4,12 @@ A native Android 12+ app for multiple hardware-backed client identities in the *
 
 ## GitHub Actions signing
 
-The **Signed APK** workflow runs manually from `main`. It assembles an
-unsigned APK in one job and signs it in a separate job. The output is the
-`Keybound-signed` artifact containing `Keybound.apk` and `SHA256SUMS`.
-It does not publish a GitHub Release.
+The **Signed APK** workflow runs on every push to `main` and can also be
+dispatched manually from `main`. It assembles an unsigned APK in one job
+and signs it in a separate job that does not check out or run repository
+build code. The output is the `Keybound-signed` run artifact containing
+`Keybound.apk`, `SHA256SUMS`, and `Keybound.apk.sigstore.json`. It does not
+publish a GitHub Release.
 
 For a one-time setup, create `apk-release` in **Settings → Environments** and
 restrict deployments to the `main` branch. Use the original release keystore
@@ -23,6 +25,28 @@ Set `KEYBOUND_KEY_PASSWORD` the same way if it differs from the store password.
 Set the environment variable `KEYBOUND_KEY_ALIAS` in GitHub's environment
 settings only if the store has more than one key. The signing job rejects an
 APK unless its signing certificate matches the original Keybound certificate.
+
+### Verify an APK against a source commit
+
+Use a recent GitHub CLI. Replace `EXPECTED_COMMIT` with the full commit hash you
+expect, obtained separately from the downloaded APK:
+
+```sh
+gh attestation verify Keybound.apk \
+  --repo dcolascione/keybound \
+  --signer-workflow dcolascione/keybound/.github/workflows/signed-apk.yml \
+  --source-ref refs/heads/main \
+  --source-digest "$EXPECTED_COMMIT" \
+  --deny-self-hosted-runners
+```
+
+Add `--bundle Keybound.apk.sigstore.json` to supply the downloaded attestation
+bundle rather than fetch it from GitHub. The attestation covers the bytes
+**after** APK signing and binds their digest to the GitHub workflow and source
+commit. It is evidence from the builder, not an independent reproducible-build
+proof or a claim that the code is safe. The Android signing certificate and
+the GitHub provenance attestation answer different questions; neither
+substitutes for the other.
 
 ## Upgrade from an earlier version
 
