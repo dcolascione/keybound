@@ -30,7 +30,7 @@ public final class DeviceSupportHarness {
         restarted.start(false);
         require(worker.isEmpty() && restarted.report().contains("report 1"), "Did not reuse matching cache");
         restarted.start(true);
-        require(restarted.report().contains("Previous results"), "Refresh should keep previous results visible");
+        require(restarted.report().contains("report 1"), "Refresh should keep previous results visible");
         worker.remove().run();
         main.remove().run();
         require(restarted.report().contains("report 2"), "Manual refresh did not replace results");
@@ -43,7 +43,7 @@ public final class DeviceSupportHarness {
         for (String updated : changes) {
             DeviceSupport afterUpdate = new DeviceSupport(cache, updated, worker::add, main::add, scanner, () -> {});
             afterUpdate.start(false);
-            require(worker.size() == 1 && !afterUpdate.report().contains("report 2"),
+            require(worker.size() == 1 && afterUpdate.report() == null,
                 "Previous results should not survive changed Android, app version, or install time");
             worker.remove(); // Don't overwrite the original cache used by the next case.
         }
@@ -53,8 +53,18 @@ public final class DeviceSupportHarness {
         failing.start(false);
         worker.remove().run();
         main.remove().run();
-        require(!failing.running() && failing.report().contains("Keystore unavailable"), "Lost diagnostic failure");
+        require(!failing.running() && failing.error().contains("Keystore unavailable"), "Lost diagnostic failure");
         require(fingerprint.equals(cache.getString("fingerprint", "")), "Cached a failed whole-device scan");
-        System.out.println("Passed device support cache, refresh, update invalidation, and error tests.");
+        var profiles = DeviceSupport.profiles(java.util.Set.of("HmacSHA3-256"));
+        require(profiles.stream().anyMatch(p -> p.algorithm.equals("HmacSHA3-256")),
+            "Runtime MAC discovery did not create a test");
+        for (String label : java.util.List.of("RSA-2048 · PKCS#1", "RSA-2048 · PSS",
+                "P-256 · ECDSA", "P-256 · ECDH", "Ed25519", "X25519",
+                "AES-128 · GCM", "Triple DES · CBC", "HmacSHA256")) {
+            var profile = profiles.stream().filter(p -> label.equals(p.label)).findFirst().orElseThrow();
+            var tested = DeviceSupport.probe(null, profile, DeviceSupport.Backend.SOFTWARE);
+            require(tested.passed && "Software".equals(tested.backing), label + ": " + tested.detail);
+        }
+        System.out.println("Passed device support cache, refresh, update and error tests, plus nine software crypto profiles.");
     }
 }

@@ -13,7 +13,7 @@ import java.io.*;
 import java.util.*;
 
 public final class MainActivity extends Activity {
-    private static final int APPROVE=10,EXPORT=11,IMPORT=12;
+    private static final int APPROVE=10,EXPORT=11,IMPORT=12,EXPORT_SUPPORT=13;
     private static final int BG=0xff0c1420,CARD=0xff162231,TEXT=0xffedf4fa,MUTED=0xffa5b7c8,ACCENT=0xff65e3c1;
     private KeyboundApp app;
     private LinearLayout identities,detail;
@@ -25,13 +25,14 @@ public final class MainActivity extends Activity {
     private String exportKind="csr",exportAlias,importAlias;
     private Runnable update;
     private AlertDialog resultDialog,importDialog,deviceSupportDialog;
-    private TextView deviceSupportReport;
+    private DeviceSupportView deviceSupportView;
+    private String pendingSupportExport;
     private KeyboundApp.Result displayedResult;
     private KeyboundApp.ImportReview displayedImport;
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);app=(KeyboundApp)getApplication();
-        if(saved!=null){exportKind=saved.getString("exportKind","csr");exportAlias=saved.getString("exportAlias");importAlias=saved.getString("importAlias");app.selectedAlias=saved.getString("selectedAlias",app.selectedAlias);app.approvalInFlight=saved.getBoolean("approvalInFlight",app.approvalInFlight);}
+        if(saved!=null){pendingSupportExport=saved.getString("pendingSupportExport");exportKind=saved.getString("exportKind","csr");exportAlias=saved.getString("exportAlias");importAlias=saved.getString("importAlias");app.selectedAlias=saved.getString("selectedAlias",app.selectedAlias);app.approvalInFlight=saved.getBoolean("approvalInFlight",app.approvalInFlight);}
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll);
@@ -79,20 +80,27 @@ public final class MainActivity extends Activity {
         app.deviceSupport.start(false);
     }
     private void showDeviceSupport(){
-        ScrollView scroll=new ScrollView(this);
-        deviceSupportReport=new TextView(this);deviceSupportReport.setTextIsSelectable(true);
-        deviceSupportReport.setPadding(dp(24),dp(12),dp(24),dp(8));scroll.addView(deviceSupportReport);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device Support").setView(scroll)
-            .setPositiveButton("Close",null).setNeutralButton("Refresh",null).create();
-        dialog.setOnDismissListener(d->{deviceSupportDialog=null;deviceSupportReport=null;});
+        deviceSupportView=new DeviceSupportView(this);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device Support").setView(deviceSupportView)
+            .setPositiveButton("Close",null).setNeutralButton("Refresh",null)
+            .setNegativeButton("Export JSON",null).create();
+        dialog.setOnDismissListener(d->{deviceSupportDialog=null;deviceSupportView=null;});
         deviceSupportDialog=dialog;dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->app.deviceSupport.start(true));
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+            pendingSupportExport=app.deviceSupport.report();
+            if(pendingSupportExport==null)return;
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/json").putExtra(Intent.EXTRA_TITLE,"keybound-device-support.json"),EXPORT_SUPPORT);
+        });
         updateDeviceSupport();
     }
     private void updateDeviceSupport(){
         if(deviceSupportDialog==null)return;
-        deviceSupportReport.setText(app.deviceSupport.report());
-        deviceSupportDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!app.deviceSupport.running());
+        DeviceSupport support=app.deviceSupport;
+        deviceSupportView.update(support.report(),support.running(),support.error());
+        deviceSupportDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!support.running());
+        deviceSupportDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(support.report()!=null&&!support.running());
     }
     private String installedVersion(){
         try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
@@ -123,7 +131,7 @@ public final class MainActivity extends Activity {
         if(resultDialog!=null)resultDialog.dismiss();if(importDialog!=null)importDialog.dismiss();if(deviceSupportDialog!=null)deviceSupportDialog.dismiss();super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle saved){
-        super.onSaveInstanceState(saved);saved.putString("exportKind",exportKind);saved.putString("exportAlias",exportAlias);saved.putString("importAlias",importAlias);
+        super.onSaveInstanceState(saved);saved.putString("pendingSupportExport",pendingSupportExport);saved.putString("exportKind",exportKind);saved.putString("exportAlias",exportAlias);saved.putString("importAlias",importAlias);
         saved.putString("selectedAlias",app.selectedAlias);saved.putBoolean("approvalInFlight",app.approvalInFlight);
     }
     private IdentityRow selected(){for(IdentityRow row:app.rows)if(row.alias.equals(app.selectedAlias))return row;return null;}
@@ -329,6 +337,19 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==APPROVE){app.finishApproval(result==RESULT_OK);return;}
+        if(request==EXPORT_SUPPORT){
+            final String json=pendingSupportExport;pendingSupportExport=null;
+            if(result!=RESULT_OK||data==null||data.getData()==null||json==null)return;
+            final Uri target=data.getData();
+            app.runWithDialog("Saving device support JSON…",()->{
+                try(OutputStream out=app.getContentResolver().openOutputStream(target,"wt")){
+                    if(out==null)throw new IOException("Cannot open destination.");
+                    out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                return "Device support JSON saved.";
+            });
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         if(request==EXPORT){

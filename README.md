@@ -90,17 +90,21 @@ No key or cryptographic behavior changed.
   2026 NSA guidance urges migration away from weaker curves but does not
   publicly demonstrate a practical P-256 break. Existing keys are not disabled.
 
-## Device Support in 0.4.8
+## Device Support
 
-Open **☰ → Device Support** for signing test results for both TEE and StrongBox.
+Open **☰ → Device Support** for cryptographic test results for TEE, StrongBox, and software.
 Keybound runs these checks in the background on first launch and repeats them
-after an app or Android update. **Refresh** reruns the checks on demand.
+after an app or Android update. **Refresh** reruns the checks on demand. Tap a
+column heading to sort, use **Filters** to narrow algorithm, operation, PQ
+category or key size, and tap a profile for its per-backend results.
+**Export JSON** saves the complete report, independent of the current filter.
 
 The tests use disposable, app-private Android Keystore keys and check both
-hardware backing and a round-trip signature. They never change KeyChain
-identities or picker grants. The dialog lists each signing profile tried and its
-result, plus other algorithm names advertised by Android without a matching
-test profile. This is not a complete hardware capability inventory or an
+hardware backing and a round-trip operation. They never change KeyChain
+identities or picker grants. The table shows only profiles actually tested.
+The JSON separates Android-advertised names without a matching test profile
+under `not_tested`; these are neither passes nor failures. This is not a
+complete hardware capability inventory or an
 attestation, certificate-enrollment, or TLS compatibility test. The four
 enrollment choices are unchanged.
 
