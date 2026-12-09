@@ -4,10 +4,10 @@ A native Android 12+ app for multiple hardware-backed client identities in the *
 
 ## GitHub Actions signing
 
-The **Signed APK** workflow runs on every push to `main` and can also be
+The **Keybound** workflow runs on every push to `main` and can also be
 dispatched manually from `main`. It assembles an unsigned APK in one job
 and signs it in a separate job that does not check out or run repository
-build code. The output is the `Keybound-signed` run artifact containing
+build code. The output is the `Keybound` run artifact containing
 `Keybound.apk`, `SHA256SUMS`, and `Keybound.apk.sigstore.json`. It does not
 publish a GitHub Release.
 
