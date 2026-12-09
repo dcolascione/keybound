@@ -11,6 +11,7 @@ public final class KeyboundApp extends Application {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final Handler main=new Handler(Looper.getMainLooper());
     IdentityCatalog catalog;
+    DeviceSupport deviceSupport;
     final java.util.concurrent.atomic.AtomicInteger pending=new java.util.concurrent.atomic.AtomicInteger();
     volatile boolean managed;
     volatile List<IdentityRow> rows=Collections.emptyList();
@@ -31,7 +32,7 @@ public final class KeyboundApp extends Application {
     Result result;
     ImportReview importReview;
     WeakReference<Runnable> listener=new WeakReference<>(null);
-    @Override public void onCreate(){super.onCreate();catalog=new IdentityCatalog(this);}
+    @Override public void onCreate(){super.onCreate();catalog=new IdentityCatalog(this);deviceSupport=new DeviceSupport(this,this::notifyUi);}
     interface Task {String run()throws Exception;}
     void notifyUi(){main.post(()->{Runnable r=listener.get();if(r!=null)r.run();});}
     boolean isBusy(){return pending.get()>0;}

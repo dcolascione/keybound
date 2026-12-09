@@ -24,7 +24,8 @@ public final class MainActivity extends Activity {
     private final List<View> controls=new ArrayList<>();
     private String exportKind="csr",exportAlias,importAlias;
     private Runnable update;
-    private AlertDialog resultDialog,importDialog;
+    private AlertDialog resultDialog,importDialog,deviceSupportDialog;
+    private TextView deviceSupportReport;
     private KeyboundApp.Result displayedResult;
     private KeyboundApp.ImportReview displayedImport;
 
@@ -35,7 +36,13 @@ public final class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(20),dp(24),dp(20),dp(32));scroll.addView(content);
-        TextView title=text("Keybound",36,TEXT);title.setTypeface(null,Typeface.BOLD);content.addView(title);
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);content.addView(heading);
+        TextView title=text("Keybound",36,TEXT);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button menu=new Button(this);menu.setText("☰");menu.setContentDescription("Menu");heading.addView(menu);
+        menu.setOnClickListener(v->{
+            PopupMenu popup=new PopupMenu(this,menu);popup.getMenu().add("Device Support");
+            popup.setOnMenuItemClickListener(item->{showDeviceSupport();return true;});popup.show();
+        });
         content.addView(text("Hardware-bound client identities",16,MUTED));
         LinearLayout authorization=card(content);approvalState=text("Checking Android approval…",14,ACCENT);authorization.addView(approvalState);
         approve=button(authorization,"Approve Keybound in Android",()->app.requestApproval(null));
@@ -69,6 +76,23 @@ public final class MainActivity extends Activity {
         LinearLayout activity=card(content);activity.addView(text("ACTIVITY",12,ACCENT));status=text("",14,TEXT);status.setTextIsSelectable(true);activity.addView(status);
         content.addView(text("Keep Keybound installed. Removing it or revoking its credential-management role can remove its keys. Exported bundles contain no private key.\n\nKeybound "+installedVersion()+" · Android KeyChain",12,MUTED));
         setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);render();
+        app.deviceSupport.start(false);
+    }
+    private void showDeviceSupport(){
+        ScrollView scroll=new ScrollView(this);
+        deviceSupportReport=new TextView(this);deviceSupportReport.setTextIsSelectable(true);
+        deviceSupportReport.setPadding(dp(24),dp(12),dp(24),dp(8));scroll.addView(deviceSupportReport);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device Support").setView(scroll)
+            .setPositiveButton("Close",null).setNeutralButton("Refresh",null).create();
+        dialog.setOnDismissListener(d->{deviceSupportDialog=null;deviceSupportReport=null;});
+        deviceSupportDialog=dialog;dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->app.deviceSupport.start(true));
+        updateDeviceSupport();
+    }
+    private void updateDeviceSupport(){
+        if(deviceSupportDialog==null)return;
+        deviceSupportReport.setText(app.deviceSupport.report());
+        deviceSupportDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(!app.deviceSupport.running());
     }
     private String installedVersion(){
         try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
@@ -96,7 +120,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(!app.isBusy())app.run(null,()->null);}
     @Override protected void onDestroy(){
         if(app.listener.get()==update)app.listener.clear();
-        if(resultDialog!=null)resultDialog.dismiss();if(importDialog!=null)importDialog.dismiss();super.onDestroy();
+        if(resultDialog!=null)resultDialog.dismiss();if(importDialog!=null)importDialog.dismiss();if(deviceSupportDialog!=null)deviceSupportDialog.dismiss();super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle saved){
         super.onSaveInstanceState(saved);saved.putString("exportKind",exportKind);saved.putString("exportAlias",exportAlias);saved.putString("importAlias",importAlias);
@@ -106,6 +130,7 @@ public final class MainActivity extends Activity {
     private String selectedAlias(){IdentityRow row=selected();if(row==null)throw new IllegalStateException("Select an identity first.");return row.alias;}
     private boolean occupied(){return app.isBusy()||app.approvalInFlight||app.approvalReady!=null||app.pickerWaiting||app.pickerReady!=null;}
     private void render(){
+        updateDeviceSupport();
         boolean busy=occupied();for(View control:controls)control.setEnabled(!busy);
         approvalState.setText(app.managed?"Approved by Android · personal credential manager":"Approve Keybound before adding identities. No device enrollment is required.");
         approve.setVisibility(app.managed?View.GONE:View.VISIBLE);add.setEnabled(!busy&&app.managed);status.setText(app.message);

@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'dev.keybound.app'
     compileSdk 35
-    defaultConfig { applicationId 'dev.keybound.app'; minSdk 31; targetSdk 35; versionCode 14; versionName '0.4.7' }
+    defaultConfig { applicationId 'dev.keybound.app'; minSdk 31; targetSdk 35; versionCode 15; versionName '0.4.8' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildTypes { release { minifyEnabled false } }
 }

@@ -11,6 +11,7 @@ public class SharedPreferences {
   public Editor putString(String k,String v){updates.put(k,v);return this;}
   public Editor putBoolean(String k,boolean v){updates.put(k,v);return this;}
   public Editor putStringSet(String k,Set<String> v){updates.put(k,new HashSet<>(v));return this;}
+  public void apply(){commit();}
   public boolean commit(){synchronized(SharedPreferences.this){updates.forEach((k,v)->{if(v==null)values.remove(k);else values.put(k,v);});}return true;}
  }
 }
