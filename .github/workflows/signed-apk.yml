@@ -95,7 +95,13 @@ jobs:
           image.sysdir.1=system-images/android-35/default/x86_64/
           tag.id=default
           AVD
-          export ADB="$(command -v adb)"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip -o "$RUNNER_TEMP/platform-tools.zip"
+          echo "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1  $RUNNER_TEMP/platform-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/platform-tools.zip" -d "$sdk"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/smoke-build-tools.zip"
+          echo "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  $RUNNER_TEMP/smoke-build-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/smoke-build-tools.zip" -d "$sdk"
+          export ADB="$sdk/platform-tools/adb"
           "$ADB" start-server
           "$sdk/emulator/emulator" -avd keybound -accel on -gpu swiftshader_indirect \
             -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics \
@@ -108,10 +114,7 @@ jobs:
           fi
           keytool -genkeypair -keyalg RSA -keysize 2048 -validity 1 -alias smoke \
             -dname "CN=Keybound Android smoke test" -keystore "$RUNNER_TEMP/smoke.p12" -storepass smoke-only
-          # The SDK on the runner supplies apksigner for this throwaway APK only.
-          sdk_tools="$(find /usr/local/lib/android/sdk/build-tools -type f -name apksigner | sort -V | tail -1)"
-          test -x "$sdk_tools"
-          "$sdk_tools" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:smoke-only \
+          "$sdk/android-15/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:smoke-only \
             --out "$RUNNER_TEMP/smoke.apk" unsigned/keybound-unsigned.apk
           bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk"
 
