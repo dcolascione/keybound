@@ -27,6 +27,11 @@ final class DeviceSupport {
     private static final String PREFIX = "dev.keybound.app.device-support.";
     private static final int PROBE_VERSION = 5;
     private static final long PROBE_TIMEOUT_MS = 20_000;
+    private static final long STRONGBOX_PROBE_TIMEOUT_MS = 60_000;
+
+    static long timeoutFor(Backend backend) {
+        return backend == Backend.STRONGBOX ? STRONGBOX_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+    }
 
     private final SharedPreferences cache;
     private final String fingerprint;
@@ -240,14 +245,15 @@ final class DeviceSupport {
                         tested = new ProbeResult(false, null, "Not run because a previous check timed out. Use Refresh to retry.", "not_run");
                     } else {
                         progress.accept(position + "/" + profiles.size() + " · " + profile.label + " · " + backend.label);
+                        long timeoutMs = timeoutFor(backend);
                         try {
                             tested = lanes.get(backend).run(() ->
                                 probe(backend == Backend.SOFTWARE ? null : openStore(), profile, backend),
-                                PROBE_TIMEOUT_MS);
+                                timeoutMs);
                         } catch (TimeoutException e) {
                             stalled.add(backend);
                             warnings.put(backend.label + " did not finish all checks. Use Refresh to retry.");
-                            tested = new ProbeResult(false, null, "Check timed out after " + PROBE_TIMEOUT_MS/1000 + " seconds.", "timeout");
+                            tested = new ProbeResult(false, null, "Check timed out after " + timeoutMs/1000 + " seconds.", "timeout");
                         } catch (Exception | LinkageError e) {
                             tested = new ProbeResult(false, null, describe(e));
                         }

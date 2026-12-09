@@ -11,6 +11,9 @@ public final class DeviceSupportHarness {
     }
 
     public static void main(String[] args) throws Exception {
+        require(DeviceSupport.timeoutFor(DeviceSupport.Backend.STRONGBOX) == 60_000, "StrongBox budget must be 60 seconds");
+        require(DeviceSupport.timeoutFor(DeviceSupport.Backend.TEE) == 20_000, "TEE budget changed");
+        require(DeviceSupport.timeoutFor(DeviceSupport.Backend.SOFTWARE) == 20_000, "Software budget changed");
         DeviceSupport.ProbeLane lane = new DeviceSupport.ProbeLane("timeout-test");
         var entered = new java.util.concurrent.CountDownLatch(1);
         var released = new java.util.concurrent.CountDownLatch(1);
