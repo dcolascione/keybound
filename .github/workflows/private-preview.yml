@@ -185,7 +185,8 @@ jobs:
           [[ "$RECIPIENT_CERT" =~ ^[A-Za-z0-9+/=]+$ && ${#RECIPIENT_CERT} -le 8192 ]]
           printf '%s' "$RECIPIENT_CERT" | base64 --decode > "$RUNNER_TEMP/preview-recipient.der"
           openssl x509 -inform DER -in "$RUNNER_TEMP/preview-recipient.der" \
-            -checkend 60 -out "$RUNNER_TEMP/preview-recipient.pem"
+            -out "$RUNNER_TEMP/preview-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/preview-recipient.pem" -checkend 60 -noout
           openssl x509 -in "$RUNNER_TEMP/preview-recipient.pem" -noout -pubkey | openssl rsa -pubin -noout
       - name: Sign and verify original Keybound certificate
         shell: bash
