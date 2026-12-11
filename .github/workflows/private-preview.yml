@@ -1,0 +1,242 @@
+name: Keybound private preview
+
+# Run from main; app code comes from the dedicated preview branch.
+# Create a short-lived RSA recipient certificate locally and pass only its
+# base64-encoded DER certificate. Keep the matching private key offline.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full SHA-256 commit of keybound-preview
+        required: true
+        type: string
+      recipient_cert:
+        description: Base64 DER RSA recipient certificate (public certificate only)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3 (SHA-256 repository support)
+        with:
+          persist-credentials: false
+          ref: refs/heads/keybound-preview
+      - name: Verify selected source commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/setup-java@99b8673ff64fbf99d8d325f52d9a5bdedb8483e9 # v4.2.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/keybound-sdk"
+          dir="$RUNNER_TEMP/keybound-downloads"
+          mkdir -p "$sdk/build-tools" "$dir"
+          curl --fail --silent --show-error --location \
+            https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$dir/build-tools.zip"
+          echo "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  $dir/build-tools.zip" | sha256sum --check
+          unzip -q "$dir/build-tools.zip" -d "$dir/tools"
+          mv "$dir/tools/android-15" "$sdk/build-tools/35.0.0"
+          mkdir -p "$sdk/platforms"
+          curl --fail --silent --show-error --location \
+            https://dl.google.com/android/repository/platform-35_r02.zip -o "$dir/platform.zip"
+          echo "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0  $dir/platform.zip" | sha256sum --check
+          unzip -q "$dir/platform.zip" -d "$sdk/platforms"
+          export ANDROID_SDK_ROOT="$sdk"
+          bash scripts/test-session.sh
+          bash scripts/test-pki.sh
+          bash scripts/test-device-support.sh
+          bash scripts/build-sdk.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: keybound-unsigned
+          path: manual-build/keybound-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          ref: refs/heads/keybound-preview
+      - name: Verify selected source commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: keybound-unsigned
+          path: unsigned
+      - name: Boot Android and exercise Device Support
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/emulator-sdk"
+          export ANDROID_SDK_ROOT="$sdk" ANDROID_HOME="$sdk"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" ANDROID_SERIAL=emulator-5554
+          mkdir -p "$sdk/system-images/android-35/default" "$ANDROID_AVD_HOME/keybound.avd"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip -o "$RUNNER_TEMP/emulator.zip"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/sys-img/android/x86_64-35_r02.zip -o "$RUNNER_TEMP/image.zip"
+          echo "5f7314368fc6c05c937f6991bb4106214dc389e7  $RUNNER_TEMP/emulator.zip" | sha1sum --check
+          echo "2d857d170c0d1b827149565da34b3383e5306f7f  $RUNNER_TEMP/image.zip" | sha1sum --check
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$sdk"
+          unzip -q "$RUNNER_TEMP/image.zip" -d "$sdk/system-images/android-35/default"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          printf 'avd.ini.encoding=UTF-8\npath=%s/keybound.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/keybound.ini"
+          cat > "$ANDROID_AVD_HOME/keybound.avd/config.ini" <<'AVD'
+          AvdId=keybound
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.width=1080
+          hw.lcd.height=1920
+          hw.lcd.density=420
+          disk.dataPartition.size=1G
+          image.sysdir.1=system-images/android-35/default/x86_64/
+          tag.id=default
+          AVD
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip -o "$RUNNER_TEMP/platform-tools.zip"
+          echo "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1  $RUNNER_TEMP/platform-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/platform-tools.zip" -d "$sdk"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/smoke-build-tools.zip"
+          echo "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  $RUNNER_TEMP/smoke-build-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/smoke-build-tools.zip" -d "$sdk"
+          export ADB="$sdk/platform-tools/adb"
+          "$ADB" start-server
+          "$sdk/emulator/emulator" -avd keybound -accel on -gpu swiftshader_indirect \
+            -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics \
+            -camera-back none -camera-front none > "$RUNNER_TEMP/keybound-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          if ! timeout 240 bash -c 'until [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done'; then
+            cat "$RUNNER_TEMP/keybound-emulator.log"
+            exit 1
+          fi
+          keytool -genkeypair -keyalg RSA -keysize 2048 -validity 1 -alias smoke \
+            -dname "CN=Keybound Android smoke test" -keystore "$RUNNER_TEMP/smoke.p12" -storepass smoke-only
+          "$sdk/android-15/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:smoke-only \
+            --out "$RUNNER_TEMP/smoke.apk" unsigned/keybound-unsigned.apk
+          bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk"
+
+  sign:
+    needs: [build, emulator]
+    if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: apk-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: keybound-unsigned
+          path: unsigned
+      - uses: actions/setup-java@99b8673ff64fbf99d8d325f52d9a5bdedb8483e9 # v4.2.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install and verify signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/keybound-sdk"
+          dir="$RUNNER_TEMP/keybound-downloads"
+          mkdir -p "$sdk/build-tools" "$dir"
+          curl --fail --silent --show-error --location \
+            https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$dir/build-tools.zip"
+          echo "bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  $dir/build-tools.zip" | sha256sum --check
+          unzip -q "$dir/build-tools.zip" -d "$dir/tools"
+          mv "$dir/tools/android-15" "$sdk/build-tools/35.0.0"
+          echo "KEYBOUND_SIGN_TOOLS=$sdk/build-tools/35.0.0" >> "$GITHUB_ENV"
+      - name: Validate preview recipient certificate
+        shell: bash
+        env:
+          RECIPIENT_CERT: ${{ inputs.recipient_cert }}
+        run: |
+          set -euo pipefail
+          [[ "$RECIPIENT_CERT" =~ ^[A-Za-z0-9+/=]+$ && ${#RECIPIENT_CERT} -le 8192 ]]
+          printf '%s' "$RECIPIENT_CERT" | base64 --decode > "$RUNNER_TEMP/preview-recipient.der"
+          openssl x509 -inform DER -in "$RUNNER_TEMP/preview-recipient.der" \
+            -checkend 60 -out "$RUNNER_TEMP/preview-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/preview-recipient.pem" -noout -pubkey | openssl rsa -pubin -noout
+      - name: Sign and verify original Keybound certificate
+        shell: bash
+        env:
+          KEYBOUND_KEYSTORE_B64: ${{ secrets.KEYBOUND_KEYSTORE_B64 }}
+          KEYBOUND_STORE_PASSWORD: ${{ secrets.KEYBOUND_STORE_PASSWORD }}
+          KEYBOUND_KEY_PASSWORD: ${{ secrets.KEYBOUND_KEY_PASSWORD }}
+          KEYBOUND_KEY_ALIAS: ${{ vars.KEYBOUND_KEY_ALIAS }}
+          EXPECTED_CERT_SHA256: bf8f0ea0f0af9670709666338c18922e3e90d147a49c60f8803d5f009dbca9de
+        run: |
+          set -euo pipefail
+          : "${KEYBOUND_KEYSTORE_B64:?Missing KEYBOUND_KEYSTORE_B64 in apk-release}"
+          : "${KEYBOUND_STORE_PASSWORD:?Missing KEYBOUND_STORE_PASSWORD in apk-release}"
+          export KEYBOUND_KEY_PASSWORD="${KEYBOUND_KEY_PASSWORD:-$KEYBOUND_STORE_PASSWORD}"
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$KEYBOUND_KEYSTORE_B64" | base64 --decode > "$tmp/release.keystore"
+          unset KEYBOUND_KEYSTORE_B64
+          tools="$KEYBOUND_SIGN_TOOLS"
+          "$tools/zipalign" -f -p 4 unsigned/keybound-unsigned.apk "$tmp/aligned.apk"
+          alias_args=()
+          if [[ -n "$KEYBOUND_KEY_ALIAS" ]]; then
+            alias_args=(--ks-key-alias "$KEYBOUND_KEY_ALIAS")
+          fi
+          mkdir -p signed
+          "$tools/apksigner" sign --ks "$tmp/release.keystore" "${alias_args[@]}" \
+            --ks-pass env:KEYBOUND_STORE_PASSWORD --key-pass env:KEYBOUND_KEY_PASSWORD \
+            --v4-signing-enabled false --out signed/Keybound.apk "$tmp/aligned.apk"
+          unset KEYBOUND_STORE_PASSWORD KEYBOUND_KEY_PASSWORD
+          signer="$("$tools/apksigner" verify --print-certs signed/Keybound.apk)"
+          actual="$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($2)}' <<< "$signer")"
+          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::APK does not match the original Keybound signing certificate"
+            exit 1
+          fi
+          (cd signed && sha256sum Keybound.apk > SHA256SUMS)
+      - name: Encrypt the APK before uploading to the public repository
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$SOURCE_SHA" > signed/SOURCE_COMMIT
+          tar -C signed -cf - Keybound.apk SHA256SUMS SOURCE_COMMIT |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out Keybound-preview.cms \
+              -recip "$RUNNER_TEMP/preview-recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: keybound-encrypted-preview
+          path: Keybound-preview.cms
+          if-no-files-found: error
+          retention-days: 1
