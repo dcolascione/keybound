@@ -112,13 +112,36 @@ public final class Pki {
     }
     static byte[] csr(KeyPair pair,CsrSubject subject,boolean dedicatedClient) throws Exception {
         byte[] info = der(0x30, join(hex("020100"), subject.subjectDer(), pair.getPublic().getEncoded(), subject.attributesDer(dedicatedClient)));
-        byte[] signature = signAndVerify(pair, info);
-        // RSA sha256WithRSAEncryption uses DER NULL; EC, Ed25519 and ML-DSA omit parameters.
-        PublicKey key=pair.getPublic();
+        return signedSequence(pair,info,signatureIdentifier(pair.getPublic()));
+    }
+    private static byte[] signatureIdentifier(PublicKey key) throws GeneralSecurityException {
         String pq=mlDsaName(key);
-        byte[] algorithm = isRsa(key) ? hex("300d06092a864886f70d01010b0500")
+        return isRsa(key) ? hex("300d06092a864886f70d01010b0500")
             : der(0x30,der(0x06,pq!=null?mlDsaOid(pq):isEd25519(key)?ED25519_OID:hex("2a8648ce3d040302")));
-        return der(0x30, join(info, algorithm, der(0x03, join(new byte[]{0}, signature))));
+    }
+    private static byte[] signedSequence(KeyPair pair,byte[] info,byte[] algorithm) throws GeneralSecurityException {
+        return der(0x30,join(info,algorithm,der(0x03,join(new byte[]{0},signAndVerify(pair,info)))));
+    }
+    static byte[] selfSigned(KeyPair pair,CsrSubject subject,int days,java.time.Instant now) throws Exception {
+        if(days<1||days>3650)throw new IllegalArgumentException("Enter 1 to 3650 days.");
+        byte[] serial=new byte[20];new SecureRandom().nextBytes(serial);
+        serial[0]=(byte)((serial[0]&0x3f)|0x40); // positive, nonzero, at most 20 octets
+        byte[] name=subject.subjectDer(),algorithm=signatureIdentifier(pair.getPublic());
+        byte[] validity=der(0x30,join(certificateTime(now.minusSeconds(300)),certificateTime(now.plusSeconds(days*86400L))));
+        // Critical CA=false, critical digitalSignature, and clientAuth only.
+        byte[] extensions=subject.extensionsDer(true,true);
+        byte[] tbs=der(0x30,join(hex("a003020102"),der(0x02,serial),algorithm,name,validity,name,
+            pair.getPublic().getEncoded(),der(0xa3,extensions)));
+        byte[] encoded=signedSequence(pair,tbs,algorithm);
+        clientChain(encoded,pair.getPublic());
+        return encoded;
+    }
+    private static byte[] certificateTime(java.time.Instant instant){
+        java.time.ZonedDateTime date=instant.atZone(java.time.ZoneOffset.UTC);
+        boolean utc=date.getYear()>=1950&&date.getYear()<2050;
+        String format=utc?"uuMMddHHmmss'Z'":"uuuuMMddHHmmss'Z'";
+        return der(utc?0x17:0x18,java.time.format.DateTimeFormatter.ofPattern(format,Locale.ROOT)
+            .format(date).getBytes(StandardCharsets.US_ASCII));
     }
     static void checkRsaTlsSigning(KeyPair pair) throws GeneralSecurityException {
         byte[] message=new byte[96];new SecureRandom().nextBytes(message);

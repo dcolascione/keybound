@@ -81,18 +81,22 @@ public final class CsrSubject {
     }
     byte[] attributesDer(){return attributesDer(false);}
     byte[] attributesDer(boolean dedicatedClient){
+        byte[] extensions=extensionsDer(dedicatedClient);
+        if(extensions.length==2)return Pki.der(0xa0,new byte[0]);
+        byte[] request=Pki.der(0x30,Pki.join(Pki.hex("06092a864886f70d01090e"),Pki.der(0x31,extensions)));
+        return Pki.der(0xa0,request);
+    }
+    byte[] extensionsDer(boolean dedicatedClient){return extensionsDer(dedicatedClient,false);}
+    byte[] extensionsDer(boolean dedicatedClient,boolean endEntity){
         byte[] names=new byte[0];
         for(String dns:names(get("dns"),false))names=Pki.join(names,Pki.der(0x82,dns.getBytes(StandardCharsets.US_ASCII)));
         for(String email:names(get("email"),true))names=Pki.join(names,Pki.der(0x81,email.getBytes(StandardCharsets.US_ASCII)));
-        if(names.length==0&&!dedicatedClient)return Pki.der(0xa0,new byte[0]);
         byte[] extensions=names.length==0?new byte[0]:Pki.der(0x30,Pki.join(
             Pki.hex("0603551d11"),Pki.der(0x04,Pki.der(0x30,names))));
         if(dedicatedClient)extensions=Pki.join(extensions,
             Pki.hex("300e0603551d0f0101ff040403020780"),
             Pki.hex("30130603551d25040c300a06082b06010505070302"));
-        extensions=Pki.der(0x30,extensions);
-        byte[] request=Pki.der(0x30,Pki.join(Pki.hex("06092a864886f70d01090e"),Pki.der(0x31,extensions)));
-        // PKCS#10 attributes are an IMPLICIT [0] SET OF Attribute.
-        return Pki.der(0xa0,request);
+        if(endEntity)extensions=Pki.join(Pki.hex("300c0603551d130101ff04023000"),extensions);
+        return Pki.der(0x30,extensions);
     }
 }

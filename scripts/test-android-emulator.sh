@@ -64,3 +64,31 @@ tap Cancel
 tap Refresh
 wait_for_results refreshed
 echo 'Passed Android UI: Device Support scan, table, filter dialog and refresh.'
+"${a[@]}" shell input keyevent KEYCODE_BACK
+tap Menu
+tap 'About Keybound'
+ui
+grep -q 'BSD 3-Clause' "$tmp/window.xml"
+tap Close
+tap Menu
+tap Settings
+ui
+grep -q 'Remind me 24 hours after I mark a CSR as sent' "$tmp/window.xml"
+tap Done
+echo 'Passed Android UI: About dialog and CSR reminder setting.'
+tap '+ Add identity'
+ui
+grep -q '1 of 4 · Certificate type' "$tmp/window.xml"
+tap 'Self-sign on this device'
+ui
+grep -q 'Validity in days' "$tmp/window.xml"
+tap Next
+tap 'Add subject field ▾'
+tap 'Organization / O'
+ui
+grep -q 'Organization / O (optional)' "$tmp/window.xml"
+tap Back
+ui
+grep -q '1 of 4 · Certificate type' "$tmp/window.xml"
+tap Cancel
+echo 'Passed Android UI: certificate-type and nested subject-field wizard steps.'

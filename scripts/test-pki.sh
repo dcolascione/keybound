@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT
-javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PkiHarness.java
+javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PkiHarness.java tests/SelfSignedHarness.java
 java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness csr "$fixture_dir"
 for profile in rsa rsa-3072 ed25519 p384; do
     openssl req -in "$fixture_dir/$profile.csr" -verify -noout
@@ -73,3 +73,11 @@ openssl ca -batch -config "$fixture_dir/expired-ca.cnf" -cert "$fixture_dir/ca.p
     -startdate 20000101000000Z -enddate 20000102000000Z \
     -extfile "$fixture_dir/expired.ext" -extensions client -preserveDN -notext -out "$fixture_dir/expired.pem" >/dev/null 2>&1
 java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness validate "$fixture_dir"
+java -cp "$fixture_dir/classes" dev.keybound.app.SelfSignedHarness "$fixture_dir"
+for cert in "$fixture_dir"/self-*.pem; do
+    openssl verify -check_ss_sig -purpose sslclient -CAfile "$cert" "$cert"
+    if openssl verify -purpose sslserver -CAfile "$cert" "$cert" 2>/dev/null; then
+        echo "Self-signed client certificate unexpectedly valid for server use: $cert" >&2
+        exit 1
+    fi
+done

@@ -112,7 +112,9 @@ final class IdentityStore {
             write("attestation.pem",Pki.pemChain(chain).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             // Credential-manager approval doesn't necessarily open the key's authentication window.
             // Keep the attested hardware key; the user can authenticate and create the CSR afterward.
-            if(use.seconds>0)return "Hardware key created. Tap Authenticate for this key, then Create CSR.";
+            if(use.seconds>0)return "Hardware key created. Tap Authenticate for this key, then finish the certificate wizard.";
+            int selfSignedDays=prefs.getInt("self_signed_draft_days",0);
+            if(selfSignedDays>0)return selfSign(pair,subject,selfSignedDays);
             String tls="";
             if(rsa||ecdsa)try{checkTlsKey(pair);}catch(GeneralSecurityException|ProviderException e){
                 tls="\nTLS signing self-test did not pass: "+e.getMessage();
@@ -176,8 +178,47 @@ final class IdentityStore {
         if(!exists())throw new IllegalStateException("Finish creating this identity to generate its hardware key and first CSR together.");
         KeyPair pair=pair();
         checkLocalHardware(pair);
+        if(pendingCsr())throw new IllegalStateException("Complete or abort the pending CSR before creating a new one.");
         saveCsr(pair,subject);
         return "CSR created.\nRequested subject:\n"+subject.preview()+"\n\nUses your existing hardware key. Export the CSR, have your CA sign it, then import the issued certificate. This works for first enrollment and certificate renewal.";
+    }
+    boolean pendingCsr(){return prefs.getBoolean("csr_pending",false);}
+    long sentAt(){return pendingCsr()?prefs.getLong("csr_sent_at",0):0;}
+    boolean selfSigningPending(){return prefs.getInt("self_signed_draft_days",0)>0;}
+    void markCsrSent()throws Exception{
+        if(!pendingCsr()||!hasSavedCsr())throw new IllegalStateException("No pending CSR to mark as sent.");
+        if(sentAt()==0&&!prefs.edit().putLong("csr_sent_at",System.currentTimeMillis()).commit())
+            throw new IOException("Could not record the CSR as sent.");
+        CsrReminders.refresh(context);
+    }
+    void abortCsr()throws Exception{
+        if(!pendingCsr())throw new IllegalStateException("There is no pending CSR.");
+        clearPendingCsr();
+    }
+    private void clearPendingCsr()throws IOException{
+        if(!prefs.edit().putBoolean("csr_pending",false).remove("csr_sent_at").remove("csr_notified_at").commit())
+            throw new IOException("Could not update the pending CSR.");
+        CsrReminders.clearNotification(context,keyAlias);
+        CsrReminders.refresh(context);
+    }
+    String selfSign(CsrSubject subject,int days)throws Exception{
+        KeyPair pair=pair();checkLocalHardware(pair);
+        if(pendingCsr())throw new IllegalStateException("Complete or abort the pending CSR first.");
+        return selfSign(pair,subject,days);
+    }
+    private String selfSign(KeyPair pair,CsrSubject subject,int days)throws Exception{
+        byte[] der=Pki.selfSigned(pair,subject,days,java.time.Instant.now());
+        install(der);
+        if(!CsrSettings.edit(prefs,subject).putInt("self_signed_draft_days",0).commit())
+            throw new IOException("Certificate installed, but could not save the wizard fields.");
+        return "Self-signed client certificate installed. Export the public certificate and configure the server to trust it explicitly.";
+    }
+    byte[] certificateBytes()throws Exception{
+        if(!exists())throw new IllegalStateException("No installed client certificate.");
+        X509Certificate[] chain=KeyChain.getCertificateChain(context,keyAlias);
+        if(chain==null||chain.length==0||chain[0].getExtensionValue("1.3.6.1.4.1.11129.2.1.17")!=null)
+            throw new IllegalStateException("No installed client certificate.");
+        return Pki.pemChain(Arrays.asList(chain)).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     }
     boolean rawRsaRequested(){return prefs.getBoolean("rsa_raw_compat",false);}
     private static boolean hasRawPadding(KeyInfo info){
@@ -198,16 +239,17 @@ final class IdentityStore {
         byte[] bytes=Pki.pem("CERTIFICATE REQUEST",Pki.csr(pair,subject,dedicated)).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         write("identity.csr",bytes);
         if(!CsrSettings.edit(prefs,subject).putBoolean("csr_pending",true)
-            .putString("csr_key_sha256",Pki.fingerprint(pair.getPublic())).putString("csr_bytes_sha256",digest(bytes)).commit())
+            .putInt("self_signed_draft_days",0).remove("csr_sent_at").remove("csr_notified_at").putString("csr_key_sha256",Pki.fingerprint(pair.getPublic())).putString("csr_bytes_sha256",digest(bytes)).commit())
             throw new IOException("Could not save CSR attributes. Reopen Create CSR and try again before exporting.");
     }
     private static String digest(byte[] bytes) throws GeneralSecurityException {return Pki.hexString(MessageDigest.getInstance("SHA-256").digest(bytes));}
     byte[] csrBytes() throws Exception {
+        if(!pendingCsr())throw new IllegalStateException("Create a CSR before exporting it.");
         String fingerprint=Pki.fingerprint(pair().getPublic());
         byte[] bytes=file("identity.csr").exists()?read("identity.csr"):null;
         String savedDigest=prefs.getString("csr_bytes_sha256","");
         if(bytes==null || !fingerprint.equals(prefs.getString("csr_key_sha256","")) || (!savedDigest.isEmpty()&&!digest(bytes).equals(savedDigest))) {
-            createCsr(CsrSettings.read(prefs));bytes=read("identity.csr");
+            throw new IOException("The saved CSR is missing or does not match this key. Abort it and create a new CSR.");
         }
         return bytes;
     }
@@ -219,12 +261,13 @@ final class IdentityStore {
         X509Certificate[] chain=KeyChain.getCertificateChain(context,keyAlias);
         if(chain==null||chain.length==0)throw new GeneralSecurityException("Certificate chain unavailable.");
         X509Certificate leaf=chain[0];boolean installed=leaf.getExtensionValue("1.3.6.1.4.1.11129.2.1.17")==null;
-        boolean csr=file("identity.csr").exists();
-        String stage=csr?"CSR ready":"Key created";
+        boolean csr=pendingCsr();
+        String request=sentAt()>0?"Awaiting signed certificate":"CSR ready to export";
+        String stage=csr?request:"Key created";
         if(installed){
-            stage=prefs.getBoolean("csr_pending",false)?"CSR ready · certificate active":"Certificate installed";
-            if(leaf.getNotAfter().before(new Date()))stage=prefs.getBoolean("csr_pending",false)?"Expired · CSR ready":"Expired";
-            else if(leaf.getNotBefore().after(new Date()))stage="Certificate not yet valid";
+            String state=leaf.getNotAfter().before(new Date())?"Expired":leaf.getNotBefore().after(new Date())?"Certificate not yet valid":
+                leaf.getIssuerX500Principal().equals(leaf.getSubjectX500Principal())?"Self-signed certificate installed":"Certificate installed";
+            stage=csr?request+" · "+state:state;
         }
         KeyInfo info=keyInfo(pair().getPrivate());int level=info.getSecurityLevel();
         boolean nativeSignature=Pki.mlDsaName(leaf.getPublicKey())!=null||Pki.isEd25519(leaf.getPublicKey());
@@ -264,7 +307,9 @@ final class IdentityStore {
         List<java.security.cert.Certificate> certificates=new ArrayList<>(chain);
         if(!dpm.setKeyPairCertificate(null,keyAlias,certificates,true))throw new GeneralSecurityException("Android refused certificate association/user-selectability.");
         write("issued-chain.pem",Pki.pemChain(chain).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        prefs.edit().putBoolean("installed",true).putBoolean("csr_pending",false).commit();
+        if(!prefs.edit().putBoolean("installed",true).putInt("self_signed_draft_days",0).commit())
+            throw new IOException("Certificate installed, but could not update its status.");
+        clearPendingCsr();
         return "Certificate installed; Android accepted user-selectable=true. "+((Pki.mlDsaName(chain.get(0).getPublicKey())!=null||Pki.isEd25519(chain.get(0).getPublicKey()))
             ?"Test certificate picker and HTTPS separately; client app interoperability is not established."
             :"Run Test certificate picker, then select the identity in Chrome or K-9.");
@@ -332,10 +377,11 @@ final class IdentityStore {
     void delete() throws Exception {
         if(!managed() || !dpm.removeKeyPair(null,keyAlias))throw new GeneralSecurityException("Android could not remove the identity.");
         clearFiles();prefs.edit().clear().commit();
+        CsrReminders.clearNotification(context,keyAlias);CsrReminders.refresh(context);
     }
     private void clearFiles(){for(String name:new String[]{"attestation.pem","identity.csr","issued-chain.pem"})file(name).delete();}
     private static void entry(ZipOutputStream zip,String name,byte[] content)throws IOException{zip.putNextEntry(new ZipEntry(name));zip.write(content);zip.closeEntry();}
-    boolean hasSavedCsr(){return file("identity.csr").exists();}
+    boolean hasSavedCsr(){return pendingCsr()&&file("identity.csr").exists();}
     File file(String name){return new File(directory,name);}
     byte[] read(String name)throws IOException{try(InputStream in=new AtomicFile(file(name)).openRead()){return Pki.readBounded(in,1024*1024);}}
     void write(String name,byte[] bytes)throws IOException{

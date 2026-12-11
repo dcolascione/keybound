@@ -67,9 +67,15 @@ public final class KeyboundApp extends Application {
     private String generateDraft(String alias)throws Exception{
         IdentityStore store=catalog.store(alias);
         CsrSubject subject=CsrSettings.read(store.prefs);
-        String message=store.exists()?store.createCsr(subject):store.generate(subject,EnrollmentKey.fromPreferences(store.prefs),store.prefs.getString("requested_challenge",""));
+        String message;
+        if(!store.exists())message=store.generate(subject,EnrollmentKey.fromPreferences(store.prefs),store.prefs.getString("requested_challenge",""));
+        else if(store.hasSavedCsr())message="Your existing CSR is ready to export.";
+        else if(store.selfSigningPending())message=store.selfSign(subject,store.prefs.getInt("self_signed_draft_days",0));
+        else message=store.createCsr(subject);
         boolean csrReady=store.hasSavedCsr();
-        main.post(()->{selectedAlias=alias;showResult(message,csrReady?"csr":null,csrReady?alias:null);});return message;
+        boolean selfSigned=store.prefs.getBoolean("installed",false)&&!csrReady;
+        String export=csrReady?"csr":selfSigned?"certificate":null;
+        main.post(()->{selectedAlias=alias;showResult(message,export,export==null?null:alias);});return message;
     }
     void run(String label,Task task){
         if(pending.incrementAndGet()==1&&label!=null)message=label;notifyUi();

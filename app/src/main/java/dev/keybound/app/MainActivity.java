@@ -13,14 +13,14 @@ import java.io.*;
 import java.util.*;
 
 public final class MainActivity extends Activity {
-    private static final int APPROVE=10,EXPORT=11,IMPORT=12,EXPORT_SUPPORT=13;
+    private static final int APPROVE=10,EXPORT=11,IMPORT=12,EXPORT_SUPPORT=13,NOTIFY_CSR=14;
     private static final int BG=0xff0c1420,CARD=0xff162231,TEXT=0xffedf4fa,MUTED=0xffa5b7c8,ACCENT=0xff65e3c1;
     private KeyboundApp app;
     private LinearLayout identities,detail;
     private TextView approvalState,detailTitle,detailState,detailInfo,detailWarning,status;
     private EditText url;
     private CheckBox tls13Only;
-    private Button approve,add,create,csr,bundle,importCert,picker,probe,delete,authenticate;
+    private Button approve,add,create,csr,bundle,importCert,picker,probe,delete,authenticate,markSent,abortCsr,exportCertificate;
     private final List<View> controls=new ArrayList<>();
     private String exportKind="csr",exportAlias,importAlias;
     private Runnable update,updateSupport;
@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);app=(KeyboundApp)getApplication();
+        selectPending(getIntent());
         if(saved!=null){pendingSupportExport=saved.getString("pendingSupportExport");exportKind=saved.getString("exportKind","csr");exportAlias=saved.getString("exportAlias");importAlias=saved.getString("importAlias");app.selectedAlias=saved.getString("selectedAlias",app.selectedAlias);app.approvalInFlight=saved.getBoolean("approvalInFlight",app.approvalInFlight);}
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
@@ -41,8 +42,13 @@ public final class MainActivity extends Activity {
         TextView title=text("Keybound",36,TEXT);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button menu=new Button(this);menu.setText("☰");menu.setContentDescription("Menu");heading.addView(menu);
         menu.setOnClickListener(v->{
-            PopupMenu popup=new PopupMenu(this,menu);popup.getMenu().add("Device Support");
-            popup.setOnMenuItemClickListener(item->{showDeviceSupport();return true;});popup.show();
+            PopupMenu popup=new PopupMenu(this,menu);
+            popup.getMenu().add(0,1,0,"Device Support");popup.getMenu().add(0,2,1,"Settings");popup.getMenu().add(0,3,2,"About Keybound");
+            popup.setOnMenuItemClickListener(item->{switch(item.getItemId()){
+                case 1: showDeviceSupport();break;
+                case 2: showSettings();break;
+                case 3: showAbout();break;
+            }return true;});popup.show();
         });
         content.addView(text("Hardware-bound client identities",16,MUTED));
         LinearLayout authorization=card(content);approvalState=text("Checking Android approval…",14,ACCENT);authorization.addView(approvalState);
@@ -56,14 +62,27 @@ public final class MainActivity extends Activity {
         detailWarning=text(KeyUse.P256_WARNING,14,0xffffb6a6);detail.addView(detailWarning);
         detailInfo=text("",13,MUTED);detailInfo.setTextIsSelectable(true);detail.addView(detailInfo);
         authenticate=button(detail,"Authenticate for this key…",()->{IdentityRow row=selected();if(row!=null)authenticate(row.authMethod);});
-        create=button(detail,"Create CSR…",()->{IdentityRow row=selected();if(row==null)return;if(row.hasKey)showSubjectDialog(row);else app.requestApproval(row.alias);});
+        create=button(detail,"Certificate wizard…",()->{IdentityRow row=selected();if(row==null)return;if(row.hasKey)showSubjectDialog(row);else app.requestApproval(row.alias);});
         csr=button(detail,"Export CSR",()->export(selectedAlias(),"csr"));
         bundle=button(detail,"Export enrollment bundle",()->export(selectedAlias(),"bundle"));
+        markSent=button(detail,"Mark CSR as sent",()->{
+            IdentityStore store=app.catalog.store(selectedAlias());
+            app.runWithDialog("Recording sent request…",()->{store.markCsrSent();return "Waiting for your CA. Import the signed certificate here when it arrives."+
+                (CsrReminders.enabled(this)?" Keybound will remind you after 24 hours if it is still pending.":" You can enable 24-hour reminders in Settings.");});
+        });
+        abortCsr=button(detail,"Abort pending CSR…",()->{
+            IdentityStore store=app.catalog.store(selectedAlias());
+            new AlertDialog.Builder(this).setTitle("Abort this certificate request?")
+                .setMessage("This clears the pending CSR and its reminder. Your key and any installed certificate stay in place. Cancel the request separately with your CA if you sent it.")
+                .setNegativeButton("Keep request",null).setPositiveButton("Abort CSR",(d,w)->
+                    app.runWithDialog("Aborting CSR…",()->{store.abortCsr();return "CSR aborted. No key or installed certificate was deleted.";})).show();
+        });
+        exportCertificate=button(detail,"Export installed certificate",()->export(selectedAlias(),"certificate"));
         importCert=button(detail,"Import issued certificate",()->{
             importAlias=selectedAlias();
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT);
         });
-        detail.addView(text("Have your CA sign the exported CSR, then import its certificate here. CSR creation works for first enrollment and later certificate replacement.",13,MUTED));
+        detail.addView(text("For a CA request: export the CSR, send it to your CA, mark it sent, then import the signed certificate here.",13,MUTED));
         picker=button(detail,"Test system certificate picker",this::testPicker);
         url=input(detail,"HTTPS test endpoint (optional)","",104);url.setHint("https://private.example.com/");
         tls13Only=new CheckBox(this);tls13Only.setId(105);tls13Only.setText("Require TLS 1.3 for the HTTPS test");
@@ -79,6 +98,43 @@ public final class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);updateSupport=this::updateDeviceSupport;
         app.supportListener=new java.lang.ref.WeakReference<>(updateSupport);render();
         app.deviceSupport.start(false);
+    }
+    private void selectPending(Intent intent){
+        if(intent==null)return;
+        String alias=intent.getStringExtra(CsrReminders.SELECT);
+        if(alias!=null&&app.catalog.aliases().contains(alias))app.selectedAlias=alias;
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);selectPending(intent);render();}
+    private void showAbout(){
+        new AlertDialog.Builder(this).setTitle("About Keybound")
+            .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause")
+            .setNeutralButton("Source code",(d,w)->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/dcolascione/keybound")));}
+                catch(ActivityNotFoundException ignored){app.showResult("Source: https://github.com/dcolascione/keybound");}
+            }).setPositiveButton("Close",null).show();
+    }
+    private void showSettings(){
+        new AlertDialog.Builder(this).setTitle("Settings").setMultiChoiceItems(
+            new String[]{"Remind me 24 hours after I mark a CSR as sent"},new boolean[]{CsrReminders.enabled(this)},
+            (d,i,checked)->{
+                if(checked&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                    d.dismiss();requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY_CSR);
+                }else setReminders(checked);
+            })
+            .setNeutralButton("Android notifications",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())))
+            .setPositiveButton("Done",null).show();
+    }
+    private void setReminders(boolean enabled){
+        app.catalog.prefs.edit().putBoolean(CsrReminders.ENABLED,enabled).apply();
+        app.worker.execute(()->CsrReminders.refresh(app));
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request!=NOTIFY_CSR)return;
+        boolean granted=results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        setReminders(granted);
+        if(!granted)app.showResult("Notifications weren’t allowed. CSR reminders are off. You can allow notifications in Android settings and retry.");
     }
     private void showDeviceSupport(){
         deviceSupportView=new DeviceSupportView(this);
@@ -126,7 +182,7 @@ public final class MainActivity extends Activity {
             });
         }catch(RuntimeException e){app.showResult("Authentication unavailable: "+KeyboundApp.error(e));}
     }
-    @Override protected void onResume(){super.onResume();if(!app.isBusy())app.run(null,()->null);}
+    @Override protected void onResume(){super.onResume();if(!app.isBusy())app.run(null,()->{CsrReminders.refresh(app);return null;});}
     @Override protected void onDestroy(){
         if(app.listener.get()==update)app.listener.clear();
         if(app.supportListener.get()==updateSupport)app.supportListener.clear();
@@ -142,11 +198,11 @@ public final class MainActivity extends Activity {
     private void render(){
         updateDeviceSupport();
         boolean busy=occupied();for(View control:controls)control.setEnabled(!busy);
-        approvalState.setText(app.managed?"Approved by Android · personal credential manager":"Approve Keybound before adding identities. No device enrollment is required.");
-        approve.setVisibility(app.managed?View.GONE:View.VISIBLE);add.setEnabled(!busy&&app.managed);status.setText(app.message);
+        approvalState.setText(app.managed?"Approved by Android · personal credential manager":"Android approval is required to generate a key. You can start the wizard first.");
+        approve.setVisibility(app.managed?View.GONE:View.VISIBLE);add.setEnabled(!busy);status.setText(app.message);
         if(selected()==null&&!app.rows.isEmpty())app.selectedAlias=app.rows.get(0).alias;
         identities.removeAllViews();
-        if(app.rows.isEmpty())identities.addView(text("No identities yet. Add one to create its hardware key and first CSR together.",14,MUTED));
+        if(app.rows.isEmpty())identities.addView(text("No identities yet. Add one to request a CA certificate or create a self-signed certificate.",14,MUTED));
         for(IdentityRow row:app.rows){
             LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));
             GradientDrawable background=new GradientDrawable();background.setColor(row.alias.equals(app.selectedAlias)?0xff223c48:BG);background.setCornerRadius(dp(10));item.setBackground(background);
@@ -163,8 +219,14 @@ public final class MainActivity extends Activity {
             detailWarning.setVisibility(row.p256?View.VISIBLE:View.GONE);
             authenticate.setVisibility(row.hasKey&&row.authMethod!=0?View.VISIBLE:View.GONE);
             authenticate.setEnabled(!busy);
-            create.setText(row.hasKey?"Create CSR…":"Finish creating identity…");create.setEnabled(!busy&&app.managed);
-            csr.setEnabled(!busy&&row.hasKey);bundle.setEnabled(!busy&&row.hasKey);importCert.setEnabled(!busy&&row.hasKey);
+            create.setText(row.hasKey?"Certificate wizard…":"Finish creating identity…");create.setEnabled(!busy&&app.managed&&!row.hasCsr);
+            boolean sent=row.hasCsr&&app.catalog.store(row.alias).sentAt()>0;
+            markSent.setVisibility(row.hasCsr&&!sent?View.VISIBLE:View.GONE);
+            abortCsr.setVisibility(row.hasCsr?View.VISIBLE:View.GONE);
+            exportCertificate.setVisibility(row.installed?View.VISIBLE:View.GONE);
+            csr.setVisibility(row.hasCsr?View.VISIBLE:View.GONE);
+            bundle.setVisibility(row.hasCsr?View.VISIBLE:View.GONE);
+            importCert.setEnabled(!busy&&row.hasKey);
             picker.setEnabled(!busy&&row.hasKey);probe.setEnabled(!busy&&row.installed);delete.setEnabled(!busy);
         }
         renderDialogs();
@@ -181,9 +243,9 @@ public final class MainActivity extends Activity {
         if(!hasWindowFocus()||app.isBusy()||isFinishing()||isDestroyed())return;
         if(app.result!=null&&resultDialog==null){
             KeyboundApp.Result result=app.result;displayedResult=result;
-            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(result.exportKind==null?"Keybound result":"CSR ready").setMessage(result.message);
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(result.exportKind==null?"Keybound result":result.exportKind.equals("certificate")?"Certificate ready":"CSR ready").setMessage(result.message);
             if(result.exportKind==null)dialog.setPositiveButton("OK",(d,w)->app.clearResult(result));
-            else dialog.setPositiveButton("Export CSR",(d,w)->{
+            else dialog.setPositiveButton(result.exportKind.equals("certificate")?"Export certificate":"Export CSR",(d,w)->{
                 app.clearResult(result);try{export(result.alias,result.exportKind);}catch(Exception e){app.showResult(KeyboundApp.error(e));}
             }).setNegativeButton("Later",(d,w)->app.clearResult(result));
             dialog.setOnCancelListener(d->app.clearResult(result));resultDialog=dialog.create();resultDialog.show();
@@ -198,11 +260,20 @@ public final class MainActivity extends Activity {
     }
     private void showSubjectDialog(IdentityRow row){
         if(getFragmentManager().findFragmentByTag("subject")!=null)return;
-        Bundle args=new Bundle();if(row!=null){args.putString("alias",row.alias);args.putString("name",row.name);CsrSubject subject=CsrSettings.read(app.catalog.store(row.alias).prefs);for(String key:CsrSubject.KEYS)args.putString(key,subject.get(key));}
+        Bundle args=new Bundle();if(row!=null){args.putString("alias",row.alias);args.putString("name",row.name);args.putBoolean("installed",row.installed);
+            android.content.SharedPreferences prefs=app.catalog.store(row.alias).prefs;
+            args.putInt("self_signed_draft_days",prefs.getInt("self_signed_draft_days",0));
+            CsrSubject subject=CsrSettings.read(prefs);for(String key:CsrSubject.KEYS)args.putString(key,subject.get(key));}
         SubjectDialog dialog=new SubjectDialog();dialog.setArguments(args);dialog.show(getFragmentManager(),"subject");
     }
     public static final class SubjectDialog extends DialogFragment {
-        private EditText name,challenge,authSeconds;private TextView preview;
+        private EditText name,challenge,authSeconds,validDays;private TextView preview;
+        private LinearLayout[] pages;
+        private RadioGroup type;
+        private ScrollView scroll;
+        private int step;
+        private boolean fresh;
+        private final Map<String,LinearLayout> optionalFields=new LinkedHashMap<>();
         private EnrollmentKey enrollmentKey;
         private CheckBox unlocked,recentAuth,rawRsa;private Spinner authMethod;
         private LinearLayout authOptions;
@@ -226,16 +297,60 @@ public final class MainActivity extends Activity {
             row.addView(info,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
             parent.addView(row);
         }
+        private static LinearLayout panel(MainActivity activity,LinearLayout parent,int indent){
+            LinearLayout view=new LinearLayout(activity);view.setOrientation(LinearLayout.VERTICAL);
+            view.setPadding(activity.dp(indent),0,0,0);parent.addView(view,new LinearLayout.LayoutParams(-1,-2));return view;
+        }
+        private boolean selfSigned(){return type.getCheckedRadioButtonId()==362;}
+        private void showOptional(String key){
+            LinearLayout field=optionalFields.get(key);if(field!=null)field.setVisibility(View.VISIBLE);
+        }
         @Override public Dialog onCreateDialog(Bundle saved){
-            MainActivity activity=(MainActivity)getActivity();boolean fresh=getArguments().getString("alias")==null;
-            LinearLayout form=new LinearLayout(activity);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(12));
+            MainActivity activity=(MainActivity)getActivity();fresh=getArguments().getString("alias")==null;
+            step=saved==null?0:saved.getInt("wizard_step",0);
+            LinearLayout content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(12));
+            pages=new LinearLayout[fresh?4:3];for(int i=0;i<pages.length;i++)pages[i]=panel(activity,content,0);
+            pages[0].addView(activity.text("Choose how this client certificate will be issued.",15,MUTED));
+            type=new RadioGroup(activity);
+            RadioButton ca=new RadioButton(activity);ca.setId(361);ca.setText("Request from a certificate authority (CSR)");type.addView(ca);
+            RadioButton self=new RadioButton(activity);self.setId(362);self.setText("Self-sign on this device");type.addView(self);
+            pages[0].addView(type);
+            LinearLayout selfOptions=panel(activity,pages[0],18);
+            selfOptions.addView(activity.text("No CA is involved. Configure your server to trust this certificate explicitly.",14,MUTED));
+            int suggested=getArguments().getInt("self_signed_draft_days",0);
+            validDays=activity.input(selfOptions,"Validity in days",saved==null?Integer.toString(suggested>0?suggested:365):saved.getString("valid_days","365"),363);
+            validDays.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            type.setOnCheckedChangeListener((v,i)->selfOptions.setVisibility(i==362?View.VISIBLE:View.GONE));
+            type.check((saved==null?suggested>0:saved.getBoolean("wizard_self"))?362:361);
+            selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
+            LinearLayout form=pages[1];
             if(fresh)name=activity.input(form,"Label in Keybound (optional)",saved==null?"":saved.getString("name",""),301);
+            form.addView(activity.text("Subject · Distinguished name",17,TEXT));
+            LinearLayout dn=panel(activity,form,12);
+            form.addView(activity.text("Extensions",17,TEXT));
+            LinearLayout extensions=panel(activity,form,12);
+            extensions.addView(activity.text("Subject alternative names (SAN)",15,MUTED));
+            LinearLayout san=panel(activity,extensions,12);
             String[] labels={"Username / Common Name (CN) · required","Device description / OU","Organization / O (optional)","Country / C (optional)","State / region / ST (optional)","City / locality / L (optional)","DNS hostnames / SAN (optional)","Email addresses / SAN (optional)"};
             String[] hints={"Server login username","Device name and model","Organization","Two-letter country code","State or region","City","Device DNS hostname","Email address"};
             String device=EnvironmentSuggestions.deviceDescription(activity);
             // Put the fields most useful for device enrollment first.
             int[] order={0,1,6,7,2,3,4,5};
-            for(int i:order){String key=CsrSubject.KEYS[i];EditText field=activity.input(form,labels[i],saved==null?getArguments().getString(key,fresh&&key.equals("ou")?device:""):saved.getString(key,""),320+i);field.setHint(hints[i]);fields.put(key,field);}
+            for(int i:order){
+                String key=CsrSubject.KEYS[i];LinearLayout parent=i>=6?san:dn;
+                LinearLayout row=i==0?parent:panel(activity,parent,0);
+                EditText field=activity.input(row,labels[i],saved==null?getArguments().getString(key,fresh&&key.equals("ou")?device:""):saved.getString(key,""),320+i);
+                field.setHint(hints[i]);field.setContentDescription(labels[i]);fields.put(key,field);
+                if(i>0){
+                    optionalFields.put(key,row);
+                    row.setVisibility((saved!=null?saved.getBoolean("show_"+key):!field.getText().toString().isEmpty())?View.VISIBLE:View.GONE);
+                    Button remove=new Button(activity);remove.setText("Remove "+labels[i].replace(" (optional)",""));remove.setAllCaps(false);
+                    remove.setOnClickListener(v->{field.setText("");row.setVisibility(View.GONE);});row.addView(remove);
+                }
+            }
+            addFieldMenu(activity,dn,"Add subject field ▾",labels,1,6);
+            addFieldMenu(activity,san,"Add alternative name ▾",labels,6,8);
             for(String key:new String[]{"cn","email","o","c","st","l"}){
                 LinkedHashSet<String> suggestions=new LinkedHashSet<>();
                 for(String alias:activity.app.catalog.aliases()){
@@ -250,11 +365,12 @@ public final class MainActivity extends Activity {
             withInfo(activity,form,account,"Account suggestions","Tap username or email for values from saved identities, or choose an Android account. Country suggestions use your device locale.");
             account.setOnClickListener(v->{try{startActivityForResult(android.accounts.AccountManager.newChooseAccountIntent(null,null,null,"Choose an account to suggest CSR username/email",null,null,null),401);}catch(Exception e){new AlertDialog.Builder(activity).setMessage("Account chooser unavailable: "+KeyboundApp.error(e)).setPositiveButton("OK",null).show();}});
             preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
-            withInfo(activity,form,preview,"Certificate fields","CN is the exact login username. OU describes the device and may be prefilled from Android's device name and model. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
+            withInfo(activity,pages[pages.length-1],preview,"Certificate fields","CN is the exact login username. OU describes the device and may be prefilled from Android's device name and model. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
             android.text.TextWatcher watcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){updatePreview();}public void afterTextChanged(android.text.Editable s){}};
             for(EditText field:fields.values())field.addTextChangedListener(watcher);updatePreview();
             if(fresh){
-                withInfo(activity,form,activity.text("Key type",18,TEXT),"Key type",
+                LinearLayout keyForm=pages[2];
+                withInfo(activity,keyForm,activity.text("Key type",18,TEXT),"Key type",
                     "StrongBox keeps the key in dedicated security hardware. TEE isolates it on the main processor. Both keep the key non-exportable; Keybound checks the backing and does not fall back.\n\nML-DSA is a post-quantum signing algorithm. Device key support is separate from a client app’s TLS support.");
                 EnrollmentKey restored=EnrollmentKey.fromId(saved==null?null:saved.getString("enrollment_key"));
                 List<EnrollmentKey> verified=EnrollmentKey.available(activity.app.deviceSupport.report());
@@ -268,9 +384,9 @@ public final class MainActivity extends Activity {
                 Button chooseKey=new Button(activity);
                 chooseKey.setAllCaps(false);
                 chooseKey.setText(enrollmentKey.label+"  ▾");
-                form.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
-                form.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
-                LinearLayout rsaOptions=new LinearLayout(activity);rsaOptions.setOrientation(LinearLayout.VERTICAL);form.addView(rsaOptions);
+                keyForm.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
+                keyForm.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
+                LinearLayout rsaOptions=new LinearLayout(activity);rsaOptions.setOrientation(LinearLayout.VERTICAL);keyForm.addView(rsaOptions);
                 rawRsa=new CheckBox(activity);rawRsa.setText("Try Conscrypt TLS 1.3 compatibility");rawRsa.setTextColor(TEXT);
                 rawRsa.setChecked(saved!=null&&saved.getBoolean("rsa_raw_compat",false));
                 withInfo(activity,rsaOptions,rawRsa,"Conscrypt TLS 1.3 compatibility",
@@ -282,19 +398,19 @@ public final class MainActivity extends Activity {
                     rsaOptions.setVisibility(key.supportsRawRsa?View.VISIBLE:View.GONE);
                     if(!key.supportsRawRsa)rawRsa.setChecked(false);
                 }));
-                withInfo(activity,form,activity.text("Key use",18,TEXT),"Key use",
+                withInfo(activity,keyForm,activity.text("Key use",18,TEXT),"Key use",
                     "Both options are off by default. You can combine them, but changing either after creation requires a new key and certificate.");
                 unlocked=new CheckBox(activity);unlocked.setText("Require the phone to be unlocked");unlocked.setTextColor(TEXT);
                 boolean unlockSupported=Build.VERSION.SDK_INT>=35;unlocked.setEnabled(unlockSupported);
                 unlocked.setChecked(unlockSupported&&saved!=null&&saved.getBoolean("use_unlocked",false));
-                withInfo(activity,form,unlocked,"Require the phone to be unlocked",unlockSupported
+                withInfo(activity,keyForm,unlocked,"Require the phone to be unlocked",unlockSupported
                     ?"Blocks signing while locked. Leave off for background mail sync while locked."
                     :"Available on Android 15 and later.");
                 recentAuth=new CheckBox(activity);recentAuth.setText("Require recent authentication");recentAuth.setTextColor(TEXT);
                 recentAuth.setChecked(saved!=null&&saved.getBoolean("use_recent_auth",false));
-                withInfo(activity,form,recentAuth,"Require recent authentication",
+                withInfo(activity,keyForm,recentAuth,"Require recent authentication",
                     "Signing stops when the timer expires, even if the phone stays unlocked. Unlock with an accepted method or use Authenticate for this key.");
-                authOptions=new LinearLayout(activity);authOptions.setOrientation(LinearLayout.VERTICAL);form.addView(authOptions);
+                authOptions=new LinearLayout(activity);authOptions.setOrientation(LinearLayout.VERTICAL);keyForm.addView(authOptions);
                 authSeconds=activity.input(authOptions,"Authentication window in seconds",saved==null?"300":saved.getString("use_auth_seconds","300"),304);
                 authSeconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
                 authOptions.addView(activity.text("Accepted authentication",13,MUTED));
@@ -304,15 +420,57 @@ public final class MainActivity extends Activity {
                 authMethod.setSelection(saved==null?0:saved.getInt("use_auth_index",0));authOptions.addView(authMethod);
                 authOptions.setVisibility(recentAuth.isChecked()?View.VISIBLE:View.GONE);
                 recentAuth.setOnCheckedChangeListener((v,checked)->authOptions.setVisibility(checked?View.VISIBLE:View.GONE));
-                challenge=activity.input(form,"CA attestation challenge (optional hex)",saved==null?"":saved.getString("challenge",""),303);challenge.setHint("Blank = random challenge");
-            }else form.addView(activity.text("Creates a CSR using this identity’s existing key. Works before the first certificate is issued and for later replacements.",13,MUTED));
-            ScrollView scroll=new ScrollView(activity);scroll.addView(form);
-            return new AlertDialog.Builder(activity).setTitle(fresh?"Add identity":"Create CSR · "+getArguments().getString("name",""))
-                .setView(scroll).setNegativeButton("Cancel",null).setPositiveButton(fresh?"Create identity":"Create CSR",null).create();
+                challenge=activity.input(keyForm,"CA attestation challenge (optional hex)",saved==null?"":saved.getString("challenge",""),303);challenge.setHint("Blank = random challenge");
+            }
+            scroll=new ScrollView(activity);scroll.addView(content);
+            return new AlertDialog.Builder(activity).setTitle("Certificate wizard").setView(scroll)
+                .setNegativeButton("Cancel",null).setNeutralButton("Back",null).setPositiveButton("Next",null).create();
+        }
+        private void addFieldMenu(MainActivity activity,LinearLayout parent,String title,String[] labels,int from,int to){
+            Button add=new Button(activity);add.setText(title);add.setAllCaps(false);parent.addView(add);
+            add.setOnClickListener(v->{
+                PopupMenu menu=new PopupMenu(activity,add);boolean available=false;
+                for(int i=from;i<to;i++)if(optionalFields.get(CsrSubject.KEYS[i]).getVisibility()!=View.VISIBLE){
+                    menu.getMenu().add(0,i,0,labels[i].replace(" (optional)",""));available=true;
+                }
+                if(!available)menu.getMenu().add("All fields are already shown").setEnabled(false);
+                menu.setOnMenuItemClickListener(item->{String key=CsrSubject.KEYS[item.getItemId()];showOptional(key);fields.get(key).requestFocus();return true;});
+                menu.show();
+            });
+        }
+        private int days(){
+            if(!selfSigned())return 0;
+            int days;
+            try{days=Integer.parseInt(validDays.getText().toString().trim());}catch(NumberFormatException e){days=0;}
+            if(days<1||days>3650){validDays.setError("Enter 1 to 3650 days.");validDays.requestFocus();throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
+            return days;
+        }
+        private void showStep(){
+            AlertDialog dialog=(AlertDialog)getDialog();
+            for(int i=0;i<pages.length;i++)pages[i].setVisibility(i==step?View.VISIBLE:View.GONE);
+            String[] labels=fresh?new String[]{"Certificate type","Certificate fields","Hardware key","Review"}:
+                new String[]{"Certificate type","Certificate fields","Review"};
+            dialog.setTitle((step+1)+" of "+pages.length+" · "+labels[step]);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(step==0?View.INVISIBLE:View.VISIBLE);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(step<pages.length-1?"Next":selfSigned()?"Create certificate":"Create CSR");
+            if(step==pages.length-1){
+                updatePreview();
+                preview.append(fresh?"\n\nKey: "+enrollmentKey.label:"\n\nUses this identity’s existing key.");
+                if(selfSigned()){
+                    preview.append("\n\nSelf-signed · "+days()+" days. Your server must trust this certificate explicitly.");
+                    if(getArguments().getBoolean("installed"))preview.append("\nThis replaces the currently installed certificate, not the key.");
+                }else preview.append("\n\nNext: export and send the request to your CA, mark it sent, then import the certificate it issues.");
+            }
+            scroll.scrollTo(0,0);
         }
         @Override public void onStart(){
-            super.onStart();((AlertDialog)getDialog()).getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                CsrSubject subject;try{subject=subject();}catch(IllegalArgumentException e){updatePreview();new AlertDialog.Builder(getActivity()).setTitle("Check CSR fields").setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
+            super.onStart();AlertDialog dialog=(AlertDialog)getDialog();showStep();
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(step>0){step--;showStep();}});
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(step==0){try{days();}catch(IllegalArgumentException ignored){return;}step++;showStep();return;}
+                CsrSubject subject;try{subject=subject();}catch(IllegalArgumentException e){updatePreview();new AlertDialog.Builder(getActivity()).setTitle("Check certificate fields").setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
+                if(step<pages.length-1){step++;showStep();return;}
+                int validity=days();
                 MainActivity activity=(MainActivity)getActivity();KeyboundApp app=activity.app;if(activity.occupied()){preview.setText("Wait for the current operation to finish.");return;}
                 String alias=getArguments().getString("alias");
                 if(alias==null){
@@ -329,10 +487,12 @@ public final class MainActivity extends Activity {
                     }
                     boolean raw=key.supportsRawRsa&&rawRsa.isChecked();
                     app.run("Preparing new identity…",()->{
-                        String newAlias=app.catalog.draft(label,subject,key,ch,use,raw);
+                        String newAlias=app.catalog.draft(label,subject,key,ch,use,raw,validity);
                         app.main.post(()->{app.selectedAlias=newAlias;app.requestApproval(newAlias);});return "Preparing Android approval for the new identity.";
                     });
-                }else{IdentityStore store=app.catalog.store(alias);app.runForExport("Creating CSR for CN="+subject.cn()+"…",alias,"csr",()->store.createCsr(subject));}
+                }else{IdentityStore store=app.catalog.store(alias);
+                    if(validity>0)app.runForExport("Creating self-signed certificate…",alias,"certificate",()->store.selfSign(subject,validity));
+                    else app.runForExport("Creating CSR for CN="+subject.cn()+"…",alias,"csr",()->store.createCsr(subject));}
                 dismiss();
             });
         }
@@ -344,12 +504,14 @@ public final class MainActivity extends Activity {
             try{CsrSubject.commonName(account);choices.add("Use account name as CN: "+account);actions.add(()->fields.get("cn").setText(account));}catch(IllegalArgumentException ignored){}
             int at=account.indexOf('@');
             if(at>0){String local=account.substring(0,at);try{CsrSubject.commonName(local);choices.add("Use local part as CN: "+local);actions.add(()->fields.get("cn").setText(local));}catch(IllegalArgumentException ignored){} }
-            try{new CsrSubject(Map.of("cn","validation","email",account));choices.add("Use as email SAN: "+account);actions.add(()->fields.get("email").setText(account));}catch(IllegalArgumentException ignored){}
+            try{new CsrSubject(Map.of("cn","validation","email",account));choices.add("Use as email SAN: "+account);actions.add(()->{showOptional("email");fields.get("email").setText(account);});}catch(IllegalArgumentException ignored){}
             if(choices.isEmpty()){new AlertDialog.Builder(getActivity()).setMessage("This account name cannot be used as a CN or email SAN. Enter the server username manually.").setPositiveButton("OK",null).show();return;}
             new AlertDialog.Builder(getActivity()).setTitle("Account suggestions — choose the server identity").setItems(choices.toArray(new String[0]),(d,which)->actions.get(which).run()).setNegativeButton("Cancel",null).show();
         }
         @Override public void onSaveInstanceState(Bundle saved){
-            super.onSaveInstanceState(saved);for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
+            super.onSaveInstanceState(saved);saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
+            for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
+            for(Map.Entry<String,LinearLayout> field:optionalFields.entrySet())saved.putBoolean("show_"+field.getKey(),field.getValue().getVisibility()==View.VISIBLE);
             if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);
                 saved.putBoolean("rsa_raw_compat",rawRsa.isChecked());saved.putBoolean("use_unlocked",unlocked.isChecked());saved.putBoolean("use_recent_auth",recentAuth.isChecked());
                 saved.putString("use_auth_seconds",authSeconds.getText().toString());saved.putInt("use_auth_index",authMethod.getSelectedItemPosition());}
@@ -358,8 +520,8 @@ public final class MainActivity extends Activity {
     private void export(String alias,String kind){
         IdentityFiles.validateAlias(alias);exportAlias=alias;exportKind=kind;
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(kind.equals("bundle")?"application/zip":"application/pkcs10")
-            .putExtra(Intent.EXTRA_TITLE,kind.equals("bundle")?alias+"-enrollment.zip":alias+".csr"),EXPORT);
+            .setType(kind.equals("bundle")?"application/zip":kind.equals("certificate")?"application/x-pem-file":"application/pkcs10")
+            .putExtra(Intent.EXTRA_TITLE,kind.equals("bundle")?alias+"-enrollment.zip":kind.equals("certificate")?alias+".pem":alias+".csr"),EXPORT);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -382,7 +544,7 @@ public final class MainActivity extends Activity {
         if(request==EXPORT){
             final String alias=exportAlias,kind=exportKind;IdentityStore store=app.catalog.store(alias);
             app.runWithDialog("Exporting public enrollment material…",()->{
-                byte[] bytes=kind.equals("bundle")?store.enrollmentBundle():store.csrBytes();
+                byte[] bytes=kind.equals("bundle")?store.enrollmentBundle():kind.equals("certificate")?store.certificateBytes():store.csrBytes();
                 try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open destination.");out.write(bytes);}
                 return "Export complete for "+store.prefs.getString("name",store.prefs.getString("cn",alias))+".\nNo private key was exported.";
             });

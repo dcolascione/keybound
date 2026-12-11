@@ -307,3 +307,9 @@ endpoint that requires this client certificate and select **Require TLS 1.3
 for the HTTPS test**. Then test IMAP and SMTP in the actual mail app separately.
 Device firmware may reject the required authorization; no hardware fallback
 is attempted.
+
+## Certificate wizard and pending requests
+
+Use **Add identity** or an existing identity’s **Certificate wizard**. Choose a CA-issued certificate or a self-signed client certificate, add optional subject fields or subject alternative names from the relevant menu, then review before creating it. Self-signed certificates use the same hardware-backed key; the server must explicitly trust the exported public certificate.
+
+For a CA request, export the CSR or enrollment bundle and send it separately, then choose **Mark CSR as sent**. Its status changes to **Awaiting signed certificate**. Enable the one-time 24-hour reminder in **Menu → Settings** and allow Android notifications. Android may deliver it later under background restrictions. Importing a matching certificate or explicitly aborting clears the reminder. Aborting leaves the key and any installed certificate intact; it does not contact the CA.
