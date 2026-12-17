@@ -336,34 +336,94 @@ public final class MainActivity extends Activity {
             rootAdd.setVisibility(extensionsBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
             extensionAdd.setVisibility(sanBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
         }
-        private LinearLayout addRow(MainActivity activity,LinearLayout parent,String label,int first,int end){
-            return actionRow(activity,parent,label,add->pickField(activity,add,first,end));
+        private static final int BRASS=0xffdcc393, RAIL=0xff8d754d;
+        private LinearLayout openChoices;
+        private record FieldChoice(String label,Runnable action){}
+        private static LinearLayout rail(MainActivity activity,LinearLayout parent){
+            LinearLayout view=new LinearLayout(activity){
+                private final android.graphics.Paint wire=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                @Override protected void dispatchDraw(android.graphics.Canvas canvas){
+                    super.dispatchDraw(canvas);
+                    int last=-1;
+                    wire.setColor(RAIL);wire.setStrokeWidth(activity.dp(1));
+                    for(int i=0;i<getChildCount();i++){
+                        View child=getChildAt(i);
+                        if(child.getVisibility()!=View.VISIBLE||child.getHeight()==0)continue;
+                        int joint=child.getTop()+Math.min(child.getHeight()/2,activity.dp(24));
+                        canvas.drawLine(activity.dp(5),joint,activity.dp(14),joint,wire);
+                        last=joint;
+                    }
+                    if(last>=0)canvas.drawLine(activity.dp(5),0,activity.dp(5),last,wire);
+                }
+            };
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.setPadding(activity.dp(16),0,0,0);
+            parent.addView(view,new LinearLayout.LayoutParams(-1,-2));return view;
         }
-        private LinearLayout actionRow(MainActivity activity,LinearLayout parent,String label,java.util.function.Consumer<Button> handler){
-            LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);
-            Button add=new Button(activity);add.setText("+");add.setContentDescription(label);add.setTooltipText(label);
-            row.addView(add,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
-            View blank=new View(activity);
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,activity.dp(34),1);
-            params.setMargins(activity.dp(8),0,0,0);
-            android.graphics.drawable.GradientDrawable outline=new android.graphics.drawable.GradientDrawable();
-            outline.setCornerRadius(activity.dp(4));outline.setStroke(activity.dp(1),MUTED);
-            blank.setBackground(outline);row.addView(blank,params);
-            add.setOnClickListener(v->handler.accept(add));
-            blank.setOnClickListener(v->handler.accept(add));
-            blank.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
-            return row;
+        private static void workbenchKey(MainActivity activity,Button button,String text,boolean compact){
+            android.graphics.drawable.GradientDrawable key=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff273630,0xff182720});
+            key.setCornerRadius(activity.dp(7));key.setStroke(activity.dp(1),0xff746142);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40dcc393),key,null));
+            button.setText(text);button.setAllCaps(false);button.setTextColor(BRASS);button.setTextSize(compact?19:14);
+            button.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.NORMAL));
+            button.setMinWidth(0);button.setMinHeight(0);button.setMinimumWidth(0);button.setMinimumHeight(0);
+            button.setGravity(compact?Gravity.CENTER:Gravity.START|Gravity.CENTER_VERTICAL);
+            button.setPadding(compact?0:activity.dp(12),0,compact?0:activity.dp(10),0);
+        }
+        private LinearLayout addRow(MainActivity activity,LinearLayout parent,String label,int first,int end){
+            return actionRow(activity,parent,label,()->{
+                List<FieldChoice> choices=new ArrayList<>();
+                for(int i=first;i<end;i++){
+                    final String key=CsrSubject.KEYS[i];
+                    if(optionalFields.get(key).getVisibility()!=View.VISIBLE)
+                        choices.add(new FieldChoice(FIELD_TYPES[i],()->{
+                            showOptional(key);
+                            fields.get(key).requestFocus();
+                        }));
+                }
+                return choices;
+            });
+        }
+        private LinearLayout actionRow(MainActivity activity,LinearLayout parent,String label,
+                                       java.util.function.Supplier<List<FieldChoice>> getChoices){
+            LinearLayout entry=panel(activity,parent,0);
+            Button add=new Button(activity);workbenchKey(activity,add,"+  "+label,false);
+            add.setContentDescription(label);
+            LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(-1,activity.dp(48));
+            space.topMargin=activity.dp(4);space.bottomMargin=activity.dp(4);
+            entry.addView(add,space);
+            LinearLayout options=rail(activity,entry);options.setVisibility(View.GONE);
+            add.setOnClickListener(v->{
+                if(openChoices==options){closeChoices();return;}
+                closeChoices();
+                var choices=getChoices.get();
+                if(choices.isEmpty())return;
+                options.removeAllViews();
+                options.setVisibility(View.VISIBLE);openChoices=options;
+                for(var choice:choices){
+                    Button pick=new Button(activity);workbenchKey(activity,pick,choice.label(),false);
+                    pick.setContentDescription(choice.label());
+                    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,activity.dp(48));
+                    p.bottomMargin=activity.dp(3);options.addView(pick,p);
+                    pick.setOnClickListener(w->{closeChoices();choice.action().run();});
+                }
+            });
+            return entry;
+        }
+        private void closeChoices(){
+            if(openChoices!=null){openChoices.setVisibility(View.GONE);openChoices=null;}
         }
         private LinearLayout branchHeader(MainActivity activity,LinearLayout parent,String title,String help,Runnable remove){
             LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);parent.addView(line);
-            Button x=new Button(activity);x.setText("×");x.setContentDescription("Remove "+title);
+            Button x=new Button(activity);workbenchKey(activity,x,"×",true);x.setContentDescription("Remove "+title);
             line.addView(x,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
-            x.setOnClickListener(v->remove.run());
+            x.setOnClickListener(v->{closeChoices();remove.run();});
             LinearLayout main=new LinearLayout(activity);main.setOrientation(LinearLayout.VERTICAL);
             line.addView(main,new LinearLayout.LayoutParams(0,-2,1));
-            withInfo(activity,main,activity.text(title,17,TEXT),title,help);
-            return panel(activity,parent,16);
+            withInfo(activity,main,activity.text(title,17,BRASS),title,help);
+            return rail(activity,parent);
         }
         private void clearSan(){
             for(String key:new String[]{"dns","email"}){
@@ -390,27 +450,6 @@ public final class MainActivity extends Activity {
                 toggle.setText((open?"▾ ":"▸ ")+title);
             });
         }
-        private void pickBranch(MainActivity activity,Button anchor,LinearLayout branch,String label){
-            PopupMenu menu=new PopupMenu(activity,anchor);menu.getMenu().add(label);
-            menu.setOnMenuItemClickListener(item->{branch.setVisibility(View.VISIBLE);updateAddButtons();return true;});
-            menu.show();
-        }
-        private void pickField(MainActivity activity,Button anchor,int first,int end){
-            PopupMenu menu=new PopupMenu(activity,anchor);
-            for(int i=first;i<end;i++)
-                if(optionalFields.get(CsrSubject.KEYS[i]).getVisibility()!=View.VISIBLE)
-                    menu.getMenu().add(0,i,i,FIELD_TYPES[i]);
-            menu.setOnMenuItemClickListener(item->{
-                String key=CsrSubject.KEYS[item.getItemId()];
-                showOptional(key);
-                EditText input=fields.get(key);
-                input.requestFocus();
-                input.post(()->((android.view.inputmethod.InputMethodManager)activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE))
-                    .showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
-                return true;
-            });
-            menu.show();
-        }
         @Override public Dialog onCreateDialog(Bundle saved){
             MainActivity activity=(MainActivity)getActivity();fresh=getArguments().getString("alias")==null;
             step=saved==null?0:saved.getInt("wizard_step",0);
@@ -431,9 +470,13 @@ public final class MainActivity extends Activity {
             type.check((saved==null?suggested>0:saved.getBoolean("wizard_self"))?362:361);
             selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
             LinearLayout form=pages[0];
-            withInfo(activity,form,activity.text("Subject",17,TEXT),"Subject","The identity this key represents. Your CA may change requested attributes when issuing a certificate.");
-            LinearLayout subjectInputs=panel(activity,form,16);
-            extensionsBranch=panel(activity,form,0);
+            LinearLayout record=panel(activity,form,0);
+            android.graphics.drawable.GradientDrawable paper=new android.graphics.drawable.GradientDrawable();
+            paper.setColor(0xff18241f);paper.setCornerRadius(activity.dp(10));paper.setStroke(activity.dp(1),RAIL);
+            record.setBackground(paper);record.setPadding(activity.dp(9),activity.dp(4),activity.dp(9),activity.dp(8));
+            withInfo(activity,record,activity.text("Subject",17,BRASS),"Subject","The identity this key represents. Your CA may change requested attributes when issuing a certificate.");
+            LinearLayout subjectInputs=rail(activity,record);
+            extensionsBranch=panel(activity,record,0);
             LinearLayout extensions=branchHeader(activity,extensionsBranch,"Extensions",
                 "Optional additions to the certificate. Keybound adds the client-auth usage profile automatically.",
                 ()->{clearSan();extensionsBranch.setVisibility(View.GONE);updateAddButtons();});
@@ -452,13 +495,13 @@ public final class MainActivity extends Activity {
                     LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);
                     row.addView(line,new LinearLayout.LayoutParams(-1,-2));
                     inputParent=new LinearLayout(activity);inputParent.setOrientation(LinearLayout.VERTICAL);
-                    Button remove=new Button(activity);remove.setText("×");
+                    Button remove=new Button(activity);workbenchKey(activity,remove,"×",true);
                     String action="Remove "+labels[i];remove.setContentDescription(action);remove.setTooltipText(action);
                     line.addView(remove,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
                     line.addView(inputParent,new LinearLayout.LayoutParams(0,-2,1));
                     optionalFields.put(key,row);
                     remove.setOnClickListener(v->{
-                        fields.get(key).setText("");
+                        closeChoices();fields.get(key).setText("");
                         row.setVisibility(View.GONE);updateAddButtons();
                     });
                 }
@@ -473,8 +516,8 @@ public final class MainActivity extends Activity {
             }
             addSubject=addRow(activity,subjectInputs,"Add subject field",1,6);
             addSan=addRow(activity,sanInputs,"Add alternative name",6,8);
-            extensionAdd=actionRow(activity,extensions,"Add extension",add->pickBranch(activity,add,sanBranch,"Alternative names (SAN)"));
-            rootAdd=actionRow(activity,form,"Add certificate section",add->pickBranch(activity,add,extensionsBranch,"Extensions"));
+            extensionAdd=actionRow(activity,extensions,"Add extension",()->List.of(new FieldChoice("Alternative names (SAN)",()->{sanBranch.setVisibility(View.VISIBLE);updateAddButtons();})));
+            rootAdd=actionRow(activity,record,"Add certificate section",()->List.of(new FieldChoice("Extensions",()->{extensionsBranch.setVisibility(View.VISIBLE);updateAddButtons();})));
             boolean hasSan=optionalFields.get("dns").getVisibility()==View.VISIBLE||optionalFields.get("email").getVisibility()==View.VISIBLE;
             sanBranch.setVisibility(hasSan||(saved!=null&&saved.getBoolean("san_open"))?View.VISIBLE:View.GONE);
             extensionsBranch.setVisibility(sanBranch.getVisibility()==View.VISIBLE||(saved!=null&&saved.getBoolean("extensions_open"))?View.VISIBLE:View.GONE);
@@ -564,6 +607,7 @@ public final class MainActivity extends Activity {
         }
         private void showStep(){
             AlertDialog dialog=(AlertDialog)getDialog();
+            closeChoices();
             for(int i=0;i<pages.length;i++)pages[i].setVisibility(i==step?View.VISIBLE:View.GONE);
             String[] labels=fresh?new String[]{"Certificate fields","Hardware key","Review"}:
                 new String[]{"Certificate fields","Review"};
