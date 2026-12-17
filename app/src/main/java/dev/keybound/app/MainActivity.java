@@ -336,7 +336,7 @@ public final class MainActivity extends Activity {
             rootAdd.setVisibility(extensionsBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
             extensionAdd.setVisibility(sanBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
         }
-        private static final int BRASS=0xffdcc393, RAIL=0xff8d754d;
+        private static final int BRASS=0xffe5cda0, RAIL=0xff94754e;
         private LinearLayout openChoices;
         private record FieldChoice(String label,Runnable action){}
         private static LinearLayout rail(MainActivity activity,LinearLayout parent){
@@ -362,8 +362,8 @@ public final class MainActivity extends Activity {
         }
         private static void workbenchKey(MainActivity activity,Button button,String text,boolean compact){
             android.graphics.drawable.GradientDrawable key=new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff273630,0xff182720});
-            key.setCornerRadius(activity.dp(7));key.setStroke(activity.dp(1),0xff746142);
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff4d252d,0xff30191f});
+            key.setCornerRadius(activity.dp(7));key.setStroke(activity.dp(1),0xff8e6548);
             button.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x40dcc393),key,null));
             button.setText(text);button.setAllCaps(false);button.setTextColor(BRASS);button.setTextSize(compact?19:14);
@@ -422,7 +422,9 @@ public final class MainActivity extends Activity {
             x.setOnClickListener(v->{closeChoices();remove.run();});
             LinearLayout main=new LinearLayout(activity);main.setOrientation(LinearLayout.VERTICAL);
             line.addView(main,new LinearLayout.LayoutParams(0,-2,1));
-            withInfo(activity,main,activity.text(title,17,BRASS),title,help);
+            TextView heading=activity.text(title,17,BRASS);
+            heading.setTypeface(Typeface.create("serif",Typeface.BOLD));
+            withInfo(activity,main,heading,title,help);
             return rail(activity,parent);
         }
         private void clearSan(){
@@ -472,9 +474,19 @@ public final class MainActivity extends Activity {
             LinearLayout form=pages[0];
             LinearLayout record=panel(activity,form,0);
             android.graphics.drawable.GradientDrawable paper=new android.graphics.drawable.GradientDrawable();
-            paper.setColor(0xff18241f);paper.setCornerRadius(activity.dp(10));paper.setStroke(activity.dp(1),RAIL);
-            record.setBackground(paper);record.setPadding(activity.dp(9),activity.dp(4),activity.dp(9),activity.dp(8));
-            withInfo(activity,record,activity.text("Subject",17,BRASS),"Subject","The identity this key represents. Your CA may change requested attributes when issuing a certificate.");
+            paper.setColor(0xff251e20);paper.setCornerRadius(activity.dp(10));paper.setStroke(activity.dp(1),RAIL);
+            record.setBackground(paper);record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
+            TextView folio=activity.text("Certificate folio",21,BRASS);
+            folio.setTypeface(Typeface.create("serif",Typeface.BOLD));folio.setGravity(Gravity.CENTER);
+            folio.setPadding(activity.dp(8),activity.dp(9),activity.dp(8),activity.dp(7));
+            android.graphics.drawable.GradientDrawable cap=new android.graphics.drawable.GradientDrawable();
+            float apex=activity.dp(30), foot=activity.dp(4);
+            cap.setColor(0xff48252d);cap.setStroke(activity.dp(1),RAIL);
+            cap.setCornerRadii(new float[]{apex,apex,apex,apex,foot,foot,foot,foot});
+            folio.setBackground(cap);record.addView(folio,new LinearLayout.LayoutParams(-1,-2));
+            TextView subjectHeading=activity.text("Subject",17,BRASS);
+            subjectHeading.setTypeface(Typeface.create("serif",Typeface.BOLD));
+            withInfo(activity,record,subjectHeading,"Subject","The identity this key represents. Your CA may change requested attributes when issuing a certificate.");
             LinearLayout subjectInputs=rail(activity,record);
             extensionsBranch=panel(activity,record,0);
             LinearLayout extensions=branchHeader(activity,extensionsBranch,"Extensions",
