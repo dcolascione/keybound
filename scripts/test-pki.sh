@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT
-javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject}.java tests/PkiHarness.java tests/SelfSignedHarness.java
+javac -d "$fixture_dir/classes" app/src/main/java/dev/keybound/app/{Pki,CsrSubject,CertificateStructure}.java tests/PkiHarness.java tests/SelfSignedHarness.java tests/CertificateStructureHarness.java
+java -cp "$fixture_dir/classes" dev.keybound.app.CertificateStructureHarness
 java -cp "$fixture_dir/classes" dev.keybound.app.PkiHarness csr "$fixture_dir"
 for profile in rsa rsa-3072 ed25519 p384; do
     openssl req -in "$fixture_dir/$profile.csr" -verify -noout

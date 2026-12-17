@@ -78,17 +78,30 @@ tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'
 ui
-grep -q '1 of 4 · Certificate type' "$tmp/window.xml"
+grep -q '1 of 3 · Certificate fields' "$tmp/window.xml"
+tap 'Add subject field'
+tap 'Organization (O)'
+ui
+grep -q 'Remove Organization (O)' "$tmp/window.xml"
+tap 'About Organization (O)'
+ui
+grep -q 'Organization (O)' "$tmp/window.xml"
+tap OK
+tap 'Sign-in username (CN)'
+"${a[@]}" shell input text preview
+tap Next
+ui
+grep -q '2 of 3 · Hardware key' "$tmp/window.xml"
+tap Next
+ui
+grep -q '3 of 3 · Review' "$tmp/window.xml"
+tap 'View certificate structure'
+ui
+grep -q 'Certificate structure' "$tmp/window.xml"
+"${a[@]}" shell input keyevent KEYCODE_BACK
 tap 'Self-sign on this device'
 ui
-grep -q 'Validity in days' "$tmp/window.xml"
-tap Next
-tap 'Add subject field ▾'
-tap 'Organization / O'
-ui
-grep -q 'Organization / O (optional)' "$tmp/window.xml"
+grep -q 'Expires after (days)' "$tmp/window.xml"
 tap Back
-ui
-grep -q '1 of 4 · Certificate type' "$tmp/window.xml"
 tap Cancel
-echo 'Passed Android UI: certificate-type and nested subject-field wizard steps.'
+echo 'Passed Android UI: fields-first selector, review, and self-signed expiry.'
