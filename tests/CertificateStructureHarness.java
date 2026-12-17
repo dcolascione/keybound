@@ -24,6 +24,9 @@ public final class CertificateStructureHarness {
             if(!actual.equals(expected)||!check(cert).containsAll(Set.of("Outer signature algorithm","Signature value","Not before","Not after")))
                 throw new AssertionError("Certificate structure missing a field");
         }
+        var plan=CertificateStructure.fieldPlan();
+        if(!check(plan).containsAll(Set.of("Version","Serial number","Issuer","Validity","Subject","Extensions","Signature value")))
+            throw new AssertionError("Fields tree cannot expose the certificate structure");
         var request=check(CertificateStructure.request(subject));
         if(!request.containsAll(Set.of("Request version","Subject","Subject public key info","Attributes","Signature algorithm","Signature value"))
                 ||request.contains("Validity")||request.contains("Serial number"))

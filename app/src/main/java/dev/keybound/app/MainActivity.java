@@ -276,6 +276,7 @@ public final class MainActivity extends Activity {
         private final Map<String,LinearLayout> optionalFields=new LinkedHashMap<>();
         private static final String[] FIELD_TYPES={"Common Name (CN)","Device (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email"};
         private LinearLayout addSubject,addSan,extensionsBranch,sanBranch,rootAdd,extensionAdd;
+        private final Map<String,LinearLayout> structureRows=new LinkedHashMap<>();
         private static final String[] FIELD_HELP={
             "The exact username your server expects. Required for a Keybound client identity.",
             "An optional Organizational Unit. Your CA may use it for a team or a device description.",
@@ -331,8 +332,8 @@ public final class MainActivity extends Activity {
         private void updateAddButtons(){
             addSubject.setVisibility(hasAvailableField(1,6)?View.VISIBLE:View.GONE);
             addSan.setVisibility(hasAvailableField(6,8)?View.VISIBLE:View.GONE);
-            rootAdd.setVisibility(extensionsBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
-            extensionAdd.setVisibility(sanBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+            rootAdd.setVisibility(extensionsBranch.getVisibility()!=View.VISIBLE||hasHiddenStructure("root")?View.VISIBLE:View.GONE);
+            extensionAdd.setVisibility(sanBranch.getVisibility()!=View.VISIBLE||hasHiddenStructure("ext")?View.VISIBLE:View.GONE);
         }
         private LinearLayout addRow(MainActivity activity,LinearLayout parent,String label,int first,int end){
             return actionRow(activity,parent,label,add->pickField(activity,add,first,end));
@@ -370,15 +371,9 @@ public final class MainActivity extends Activity {
             }
             sanBranch.setVisibility(View.GONE);
         }
-        private void oneChoice(MainActivity activity,Button anchor,String label,Runnable choose){
-            PopupMenu menu=new PopupMenu(activity,anchor);
-            menu.getMenu().add(label);
-            menu.setOnMenuItemClickListener(item->{choose.run();return true;});
-            menu.show();
-        }
         private static void structureNode(MainActivity activity,LinearLayout parent,CertificateStructure.Node node){
             final String value=node.value();
-            String title=node.name()+(value.isEmpty()?"":" · "+value);
+            String title=node.name()+" · "+(value.isEmpty()?"Read-only":value);
             if(node.children().isEmpty()){
                 withInfo(activity,parent,activity.text(title,14,TEXT),node.name(),node.help());
                 return;
@@ -394,18 +389,33 @@ public final class MainActivity extends Activity {
                 toggle.setText((open?"▾ ":"▸ ")+title);
             });
         }
-        private void showStructure(MainActivity activity){
-            CsrSubject subject;
-            try{subject=subject();}catch(IllegalArgumentException e){
-                new AlertDialog.Builder(activity).setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;
+        private boolean hasHiddenStructure(String scope){
+            return structureRows.entrySet().stream().anyMatch(e->e.getKey().startsWith(scope+":")&&e.getValue().getVisibility()!=View.VISIBLE);
+        }
+        private void pickStructure(MainActivity activity,Button anchor,String scope,LinearLayout branch,String branchName){
+            PopupMenu menu=new PopupMenu(activity,anchor);
+            Map<String,LinearLayout> choices=new LinkedHashMap<>();
+            if(branch.getVisibility()!=View.VISIBLE)choices.put(branchName,branch);
+            structureRows.forEach((key,row)->{
+                if(key.startsWith(scope+":")&&row.getVisibility()!=View.VISIBLE)choices.put(key.substring(scope.length()+1),row);
+            });
+            choices.keySet().forEach(name->menu.getMenu().add(name));
+            menu.setOnMenuItemClickListener(item->{choices.get(item.getTitle().toString()).setVisibility(View.VISIBLE);updateAddButtons();return true;});
+            menu.show();
+        }
+        private void addReadOnlyRows(MainActivity activity,LinearLayout parent,String scope,List<CertificateStructure.Node> nodes,
+                                     Set<String> excluded,Bundle saved){
+            for(CertificateStructure.Node node:nodes){
+                if(excluded.contains(node.name()))continue;
+                String key=scope+":"+node.name();
+                LinearLayout row=panel(activity,parent,0);
+                LinearLayout body=branchHeader(activity,row,node.name(),node.help(),()->{row.setVisibility(View.GONE);updateAddButtons();});
+                String value=node.value().isEmpty()?"Provided when the certificate is issued":node.value();
+                body.addView(activity.text("Read-only · "+value,14,MUTED));
+                for(CertificateStructure.Node child:node.children())structureNode(activity,body,child);
+                row.setVisibility(saved!=null&&saved.getBoolean("structure_"+key)?View.VISIBLE:View.GONE);
+                structureRows.put(key,row);
             }
-            LinearLayout tree=new LinearLayout(activity);tree.setOrientation(LinearLayout.VERTICAL);
-            tree.setPadding(activity.dp(16),0,activity.dp(12),activity.dp(12));
-            if(!selfSigned())structureNode(activity,tree,CertificateStructure.request(subject));
-            structureNode(activity,tree,CertificateStructure.certificate(subject,selfSigned(),validDays.getText().toString()));
-            ScrollView scroller=new ScrollView(activity);scroller.addView(tree);
-            new AlertDialog.Builder(activity).setTitle("Certificate structure").setView(scroller)
-                .setPositiveButton("Done",null).show();
         }
         private void pickField(MainActivity activity,Button anchor,int first,int end){
             PopupMenu menu=new PopupMenu(activity,anchor);
@@ -485,10 +495,14 @@ public final class MainActivity extends Activity {
             }
             addSubject=addRow(activity,subjectInputs,"Add subject field",1,6);
             addSan=addRow(activity,sanInputs,"Add alternative name",6,8);
-            extensionAdd=actionRow(activity,extensions,"Add extension",add->oneChoice(activity,add,"Alternative names (SAN)",
-                ()->{sanBranch.setVisibility(View.VISIBLE);updateAddButtons();}));
-            rootAdd=actionRow(activity,form,"Add certificate section",add->oneChoice(activity,add,"Extensions",
-                ()->{extensionsBranch.setVisibility(View.VISIBLE);updateAddButtons();}));
+            var certificate=CertificateStructure.fieldPlan();
+            var tbs=certificate.children().get(0);
+            var extensionPlan=tbs.children().stream().filter(n->n.name().equals("Extensions")).findFirst().orElseThrow();
+            addReadOnlyRows(activity,extensions,"ext",extensionPlan.children(),Set.of("Subject alternative name"),saved);
+            extensionAdd=actionRow(activity,extensions,"Add extension",add->pickStructure(activity,add,"ext",sanBranch,"Alternative names (SAN)"));
+            addReadOnlyRows(activity,form,"root",tbs.children(),Set.of("Subject","Extensions"),saved);
+            addReadOnlyRows(activity,form,"root",certificate.children().subList(1,certificate.children().size()),Set.of(),saved);
+            rootAdd=actionRow(activity,form,"Add certificate section",add->pickStructure(activity,add,"root",extensionsBranch,"Extensions"));
             boolean hasSan=optionalFields.get("dns").getVisibility()==View.VISIBLE||optionalFields.get("email").getVisibility()==View.VISIBLE;
             sanBranch.setVisibility(hasSan||(saved!=null&&saved.getBoolean("san_open"))?View.VISIBLE:View.GONE);
             extensionsBranch.setVisibility(sanBranch.getVisibility()==View.VISIBLE||(saved!=null&&saved.getBoolean("extensions_open"))?View.VISIBLE:View.GONE);
@@ -509,9 +523,6 @@ public final class MainActivity extends Activity {
             account.setOnClickListener(v->{try{startActivityForResult(android.accounts.AccountManager.newChooseAccountIntent(null,null,null,"Choose an account to suggest CSR username/email",null,null,null),401);}catch(Exception e){new AlertDialog.Builder(activity).setMessage("Account chooser unavailable: "+KeyboundApp.error(e)).setPositiveButton("OK",null).show();}});
             preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
             withInfo(activity,pages[pages.length-1],preview,"Certificate fields","CN is the exact login username. OU can describe the device. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
-            Button structure=new Button(activity);structure.setAllCaps(false);structure.setText("View certificate structure");
-            pages[pages.length-1].addView(structure);
-            structure.setOnClickListener(v->showStructure(activity));
             android.text.TextWatcher watcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){updatePreview();}public void afterTextChanged(android.text.Editable s){}};
             for(EditText field:fields.values())field.addTextChangedListener(watcher);updatePreview();
             if(fresh){
@@ -642,7 +653,9 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(getActivity()).setTitle("Account suggestions — choose the server identity").setItems(choices.toArray(new String[0]),(d,which)->actions.get(which).run()).setNegativeButton("Cancel",null).show();
         }
         @Override public void onSaveInstanceState(Bundle saved){
-            super.onSaveInstanceState(saved);saved.putBoolean("extensions_open",extensionsBranch.getVisibility()==View.VISIBLE);saved.putBoolean("san_open",sanBranch.getVisibility()==View.VISIBLE);saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
+            super.onSaveInstanceState(saved);
+            for(var entry:structureRows.entrySet())saved.putBoolean("structure_"+entry.getKey(),entry.getValue().getVisibility()==View.VISIBLE);
+saved.putBoolean("extensions_open",extensionsBranch.getVisibility()==View.VISIBLE);saved.putBoolean("san_open",sanBranch.getVisibility()==View.VISIBLE);saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
             for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
             for(Map.Entry<String,LinearLayout> field:optionalFields.entrySet())saved.putBoolean("show_"+field.getKey(),field.getValue().getVisibility()==View.VISIBLE);
             if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);

@@ -87,6 +87,11 @@ tap 'About Organization (O)'
 ui
 grep -q 'Organization (O)' "$tmp/window.xml"
 tap OK
+tap 'Add certificate section'
+tap 'Serial number'
+ui
+grep -q 'Read-only · Generated at self-signing or assigned by the CA' "$tmp/window.xml"
+tap 'Remove Serial number'
 tap 'Sign-in username (CN)'
 "${a[@]}" shell input text preview
 tap Next
@@ -95,10 +100,9 @@ grep -q '2 of 3 · Hardware key' "$tmp/window.xml"
 tap Next
 ui
 grep -q '3 of 3 · Review' "$tmp/window.xml"
-tap 'View certificate structure'
-ui
-grep -q 'Certificate structure' "$tmp/window.xml"
-"${a[@]}" shell input keyevent KEYCODE_BACK
+if grep -q 'View certificate structure' "$tmp/window.xml"; then
+  echo 'Unexpected duplicate tree in Review' >&2; exit 1
+fi
 tap 'Self-sign on this device'
 ui
 grep -q 'Expires after (days)' "$tmp/window.xml"
