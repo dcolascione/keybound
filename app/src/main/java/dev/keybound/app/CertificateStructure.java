@@ -61,24 +61,79 @@ final class CertificateStructure {
                 node("Private extensions","","Issuer-defined extensions use their own OIDs. This wizard does not emit arbitrary extension data.")));
     }
 
-    static Node fieldPlan(){
-        return neutral(certificate(CsrSubject.commonName("preview"),false,""));
+    static Node installed(java.security.cert.X509Certificate cert) throws Exception{
+        java.util.Set<String> critical=cert.getCriticalExtensionOIDs();
+        java.util.Set<String> optional=cert.getNonCriticalExtensionOIDs();
+        java.util.Set<String> oids=new java.util.TreeSet<>();
+        if(critical!=null)oids.addAll(critical);
+        if(optional!=null)oids.addAll(optional);
+        List<Node> extensions=new ArrayList<>();
+        for(String oid:oids){
+            String label=switch(oid){
+                case "2.5.29.17" -> "Subject alternative names";
+                case "2.5.29.19" -> "Basic constraints";
+                case "2.5.29.15" -> "Key usage";
+                case "2.5.29.37" -> "Extended key usage";
+                case "2.5.29.14" -> "Subject key identifier";
+                case "2.5.29.35" -> "Authority key identifier";
+                case "2.5.29.31" -> "CRL distribution points";
+                case "2.5.29.32" -> "Certificate policies";
+                case "1.3.6.1.5.5.7.1.1" -> "Authority information access";
+                default -> "Extension "+oid;
+            };
+            boolean isCritical=critical!=null&&critical.contains(oid);
+            String detail=switch(oid){
+                case "2.5.29.17" -> cert.getSubjectAlternativeNames().stream().map(n->{
+                    int kind=(Integer)n.get(0);
+                    Object value=n.get(1);
+                    String prefix=switch(kind){case 1->"Email";case 2->"DNS";case 4->"Directory";case 6->"URI";case 7->"IP";default->"Type "+kind;};
+                    return prefix+": "+(value instanceof byte[] bytes?Pki.hexString(bytes):value);
+                }).collect(java.util.stream.Collectors.joining("\n"));
+                case "2.5.29.19" -> cert.getBasicConstraints()<0?"CA: false":"CA: true (path length "+cert.getBasicConstraints()+")";
+                case "2.5.29.15" -> keyUsage(cert.getKeyUsage());
+                case "2.5.29.37" -> cert.getExtendedKeyUsage().stream().map(v->switch(v){
+                    case "1.3.6.1.5.5.7.3.1" -> "serverAuth";
+                    case "1.3.6.1.5.5.7.3.2" -> "clientAuth";
+                    default -> v;
+                }).collect(java.util.stream.Collectors.joining(", "));
+                default -> bytesSummary(cert.getExtensionValue(oid));
+            };
+            extensions.add(node(label,detail,"Extension "+oid+(isCritical?" is critical: an application must understand it.":" is not critical.")));
+        }
+        byte[] signature=cert.getSignature();
+        return node("Installed certificate","","These are actual values parsed from the certificate.",
+            node("Version","v"+cert.getVersion(),"The installed X.509 format version."),
+            node("Serial number","0x"+cert.getSerialNumber().toString(16),"The issuer-assigned certificate identifier."),
+            node("Issuer",cert.getIssuerX500Principal().getName(),"The distinguished name of the certificate signer."),
+            node("Validity","","The interval encoded in the certificate.",
+                node("Not before",cert.getNotBefore().toInstant().toString(),"The earliest time the certificate is valid."),
+                node("Not after",cert.getNotAfter().toInstant().toString(),"The certificate expiration timestamp.")),
+            node("Subject",cert.getSubjectX500Principal().getName(),"The name bound to the installed key."),
+            node("Subject public key info",Pki.keyLabel(cert.getPublicKey()),"The public half of the identity key.",
+                node("SHA-256 fingerprint",Pki.fingerprint(cert.getPublicKey()),"A fingerprint of the encoded public key, not of the whole certificate.")),
+            node("Issuer unique ID",uniqueId(cert.getIssuerUniqueID()),"An optional legacy issuer identifier encoded in the certificate."),
+            node("Subject unique ID",uniqueId(cert.getSubjectUniqueID()),"An optional legacy subject identifier encoded in the certificate."),
+            new Node("Extensions",extensions.isEmpty()?"None":extensions.size()+" present","Only extensions actually installed are listed here.",List.copyOf(extensions)),
+            node("Signature algorithm",cert.getSigAlgName()+" ("+cert.getSigAlgOID()+")","The algorithm used by the issuer to sign the certificate."),
+            node("Signature value",bytesSummary(signature),"The encoded issuer signature over the certificate data."));
     }
-    private static Node neutral(Node n){
-        String value=switch(n.name()){
-            case "Version" -> "v3 when self-signed; otherwise set by CA";
-            case "Serial number", "Not before" -> "Generated at self-signing or assigned by the CA";
-            case "Not after" -> "Set self-signed duration on Review; otherwise set by CA";
-            case "Issuer" -> "Same as subject when self-signed; otherwise assigned by CA";
-            case "Signature algorithm in signed data", "Outer signature algorithm", "Signature value" -> "Generated by the signer";
-            case "Issuer unique ID", "Subject unique ID" -> "Not set by Keybound; CA may supply it";
-            case "Basic constraints" -> "CA: false when self-signed; otherwise set by CA";
-            case "Key usage" -> "digitalSignature when self-signed; otherwise set by CA";
-            case "Extended key usage" -> "clientAuth when self-signed; otherwise set by CA";
-            case "Other extensions" -> "Not set by Keybound; CA may supply them";
-            default -> n.value();
-        };
-        return new Node(n.name(),value,n.help(),n.children().stream().map(CertificateStructure::neutral).collect(java.util.stream.Collectors.toList()));
+    private static String bytesSummary(byte[] bytes){
+        if(bytes==null)return "Not present";
+        int shown=Math.min(48,bytes.length);
+        return bytes.length+" bytes · "+Pki.hexString(java.util.Arrays.copyOf(bytes,shown))+(shown<bytes.length?"…":"");
+    }
+    private static String uniqueId(boolean[] bits){
+        if(bits==null)return "Not present";
+        StringBuilder out=new StringBuilder();
+        for(boolean bit:bits)out.append(bit?'1':'0');
+        return out.toString();
+    }
+    private static String keyUsage(boolean[] bits){
+        if(bits==null)return "Not present";
+        String[] names={"digitalSignature","nonRepudiation","keyEncipherment","dataEncipherment","keyAgreement","keyCertSign","cRLSign","encipherOnly","decipherOnly"};
+        List<String> set=new ArrayList<>();
+        for(int i=0;i<bits.length;i++)if(bits[i])set.add(i<names.length?names[i]:"bit "+i);
+        return set.isEmpty()?"No usages set":String.join(", ",set);
     }
     static Node request(CsrSubject subject){
         return node("Certificate signing request (PKCS #10)","","A signed request to a CA. It is not a certificate.",

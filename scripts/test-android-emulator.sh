@@ -88,10 +88,19 @@ ui
 grep -q 'Organization (O)' "$tmp/window.xml"
 tap OK
 tap 'Add certificate section'
-tap 'Serial number'
 ui
-grep -q 'Read-only · Generated at self-signing or assigned by the CA' "$tmp/window.xml"
-tap 'Remove Serial number'
+grep -q 'Extensions' "$tmp/window.xml"
+if grep -q 'Serial number' "$tmp/window.xml"; then
+  echo 'Issuer-only field exposed in CSR editor' >&2; exit 1
+fi
+tap Extensions
+tap 'Add extension'
+tap 'Alternative names (SAN)'
+tap 'Add alternative name'
+tap 'DNS name'
+ui
+grep -q 'Remove DNS name' "$tmp/window.xml"
+tap 'Remove DNS name'
 tap 'Sign-in username (CN)'
 "${a[@]}" shell input text preview
 tap Next

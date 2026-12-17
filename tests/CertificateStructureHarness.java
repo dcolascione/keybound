@@ -12,7 +12,7 @@ public final class CertificateStructureHarness {
         for(var child:node.children())all.addAll(check(child));
         return all;
     }
-    public static void main(String[] args){
+    public static void main(String[] args) throws Exception{
         var subject=new CsrSubject(Map.of("cn","preview-user","dns","one.example.org, two.example.org"));
         for(boolean self:new boolean[]{false,true}){
             var cert=CertificateStructure.certificate(subject,self,"365");
@@ -24,9 +24,16 @@ public final class CertificateStructureHarness {
             if(!actual.equals(expected)||!check(cert).containsAll(Set.of("Outer signature algorithm","Signature value","Not before","Not after")))
                 throw new AssertionError("Certificate structure missing a field");
         }
-        var plan=CertificateStructure.fieldPlan();
-        if(!check(plan).containsAll(Set.of("Version","Serial number","Issuer","Validity","Subject","Extensions","Signature value")))
-            throw new AssertionError("Fields tree cannot expose the certificate structure");
+        var generator=java.security.KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        var key=generator.generateKeyPair();
+        var der=Pki.selfSigned(key,subject,365,java.time.Instant.now());
+        var actual=Pki.certificates(der).get(0);
+        var installed=CertificateStructure.installed(actual);
+        if(!check(installed).containsAll(Set.of("Version","Serial number","Issuer","Validity","Subject","Extensions","Signature value","Subject alternative names")))
+            throw new AssertionError("Installed details missing actual fields");
+        var serial=installed.children().stream().filter(n->n.name().equals("Serial number")).findFirst().orElseThrow();
+        if(!serial.value().equals("0x"+actual.getSerialNumber().toString(16)))throw new AssertionError("Serial does not match certificate");
         var request=check(CertificateStructure.request(subject));
         if(!request.containsAll(Set.of("Request version","Subject","Subject public key info","Attributes","Signature algorithm","Signature value"))
                 ||request.contains("Validity")||request.contains("Serial number"))
