@@ -78,7 +78,7 @@ tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'
 ui
-grep -q '1 of 3 · Certificate fields' "$tmp/window.xml"
+grep -q 'Certificate folio' "$tmp/window.xml"
 tap 'Add subject field'
 tap 'Organization (O)'
 ui
