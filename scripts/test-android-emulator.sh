@@ -14,9 +14,9 @@ trap 'rm -rf "$tmp"' EXIT
 "${a[@]}" shell am start -W -n dev.keybound.app/.MainActivity
 ui(){
   for attempt in 1 2 3; do
-    "${a[@]}" shell rm -f /sdcard/keybound-smoke.xml
-    "${a[@]}" shell uiautomator dump /sdcard/keybound-smoke.xml >/dev/null || true
-    if "${a[@]}" exec-out cat /sdcard/keybound-smoke.xml >"$tmp/window.xml" &&
+    "${a[@]}" shell rm -f /data/local/tmp/keybound-smoke.xml
+    "${a[@]}" shell uiautomator dump /data/local/tmp/keybound-smoke.xml >/dev/null || true
+    if "${a[@]}" exec-out cat /data/local/tmp/keybound-smoke.xml >"$tmp/window.xml" &&
       grep -q '<hierarchy' "$tmp/window.xml"; then return; fi
     sleep 1
   done
@@ -78,8 +78,11 @@ tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'
 ui
-grep -q 'Certificate folio' "$tmp/window.xml"
-tap 'Add subject field'
+grep -q 'Certificate workbench' "$tmp/window.xml"
+if grep -q 'text="Organization (O)"' "$tmp/window.xml"; then
+  echo 'Field picker visible before opening it' >&2; exit 1
+fi
+tap 'Add certificate field'
 tap 'Organization (O)'
 ui
 grep -q 'Remove Organization (O)' "$tmp/window.xml"
@@ -87,21 +90,26 @@ tap 'About Organization (O)'
 ui
 grep -q 'Organization (O)' "$tmp/window.xml"
 tap OK
-tap 'Add certificate section'
+tap 'Add certificate field'
 ui
-grep -q 'Extensions' "$tmp/window.xml"
-if grep -q 'Serial number' "$tmp/window.xml"; then
-  echo 'Issuer-only field exposed in CSR editor' >&2; exit 1
+grep -q 'DNS name' "$tmp/window.xml"
+if grep -Eq 'text="(Extensions|Serial number)"' "$tmp/window.xml"; then
+  echo 'Section wrapper or issuer-only field exposed in CSR picker' >&2; exit 1
 fi
-tap Extensions
-tap 'Add extension'
-tap 'Alternative names (SAN)'
-tap 'Add alternative name'
 tap 'DNS name'
 ui
 grep -q 'Remove DNS name' "$tmp/window.xml"
+tap 'Add alternative name'
+tap 'Email'
+ui
+grep -q 'Remove Email' "$tmp/window.xml"
 tap 'Remove DNS name'
-tap 'Sign-in username (CN)'
+ui
+grep -q 'Remove Email' "$tmp/window.xml"
+tap 'Remove Email'
+tap 'Remove Main name (CN)'
+tap 'Add certificate field'
+tap 'Main name (CN)'
 "${a[@]}" shell input text preview
 tap Next
 ui

@@ -276,10 +276,10 @@ public final class MainActivity extends Activity {
         private int step;
         private boolean fresh;
         private final Map<String,LinearLayout> optionalFields=new LinkedHashMap<>();
-        private static final String[] FIELD_TYPES={"Common Name (CN)","Device (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email"};
-        private LinearLayout addSubject,addSan,extensionsBranch,sanBranch,rootAdd,extensionAdd;
+        private static final String[] FIELD_TYPES={"Main name (CN)","Organizational unit (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email"};
+        private LinearLayout addSan,sanBranch,rootAdd;
         private static final String[] FIELD_HELP={
-            "The exact username your server expects. Required for a Keybound client identity.",
+            "The main name attached to this identity. Keybound requires it for a client certificate.",
             "An optional Organizational Unit. Your CA may use it for a team or a device description.",
             "The organization associated with this identity. Include it only if your CA expects it.",
             "A two-letter country code, such as US. This is an optional subject attribute.",
@@ -319,9 +319,6 @@ public final class MainActivity extends Activity {
         private void showOptional(String key){
             LinearLayout row=optionalFields.get(key);
             if(row!=null){
-                if(key.equals("dns")||key.equals("email")){
-                    extensionsBranch.setVisibility(View.VISIBLE);sanBranch.setVisibility(View.VISIBLE);
-                }
                 row.setVisibility(View.VISIBLE);updateAddButtons();
             }
         }
@@ -331,13 +328,14 @@ public final class MainActivity extends Activity {
             return false;
         }
         private void updateAddButtons(){
-            addSubject.setVisibility(hasAvailableField(1,6)?View.VISIBLE:View.GONE);
+            sanBranch.setVisibility(hasAvailableField(6,8)&&
+                optionalFields.get("dns").getVisibility()!=View.VISIBLE&&
+                optionalFields.get("email").getVisibility()!=View.VISIBLE?View.GONE:View.VISIBLE);
             addSan.setVisibility(hasAvailableField(6,8)?View.VISIBLE:View.GONE);
-            rootAdd.setVisibility(extensionsBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
-            extensionAdd.setVisibility(sanBranch.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+            rootAdd.setVisibility(hasAvailableField(0,8)?View.VISIBLE:View.GONE);
         }
         private static final int BRASS=0xffe5cda0, RAIL=0xff94754e, DIALOG_INK=0xff20191b;
-        private LinearLayout openChoices;
+        private android.widget.PopupWindow openChoices;
         private record FieldChoice(String label,Runnable action){}
         private static LinearLayout rail(MainActivity activity,LinearLayout parent){
             LinearLayout view=new LinearLayout(activity){
@@ -398,32 +396,70 @@ public final class MainActivity extends Activity {
         private LinearLayout actionRow(MainActivity activity,LinearLayout parent,String label,
                                        java.util.function.Supplier<List<FieldChoice>> getChoices){
             LinearLayout entry=panel(activity,parent,0);
-            Button add=new Button(activity);workbenchKey(activity,add,"+  "+label,KeyStyle.ADD);
-            add.setContentDescription(label);
-            LinearLayout.LayoutParams space=new LinearLayout.LayoutParams(-1,activity.dp(48));
-            space.topMargin=activity.dp(4);space.bottomMargin=activity.dp(4);
-            entry.addView(add,space);
-            LinearLayout options=rail(activity,entry);options.setVisibility(View.GONE);
+            Button add=new Button(activity);workbenchKey(activity,add,"+",KeyStyle.ADD);
+            add.setGravity(Gravity.CENTER);add.setPadding(0,0,0,0);add.setTextSize(20);
+            add.setBackground(new android.graphics.drawable.InsetDrawable(add.getBackground(),activity.dp(10)));
+            add.setContentDescription(label);add.setTooltipText(label);
+            entry.addView(add,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
             add.setOnClickListener(v->{
-                if(openChoices==options){closeChoices();return;}
                 closeChoices();
                 var choices=getChoices.get();
                 if(choices.isEmpty())return;
-                options.removeAllViews();
-                options.setVisibility(View.VISIBLE);openChoices=options;
+                ScrollView surface=new ScrollView(activity);
+                final int rim=activity.dp(4);
+                surface.setPadding(rim,rim,rim,rim);
+                surface.setBackground(new android.graphics.drawable.Drawable(){
+                    private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    @Override public void draw(android.graphics.Canvas c){
+                        var b=getBounds();float r=activity.dp(5);
+                        paint.setColor(0xff1e151b);c.drawRoundRect(b.left,b.top,b.right,b.bottom,r,r,paint);
+                        int[] glass={0xff744157,0xffd6943e,0xff874535,0xffa15d67,0xff593447};
+                        int pane=activity.dp(17), lead=Math.max(1,activity.dp(1));
+                        c.save();var clip=new android.graphics.Path();
+                        clip.addRoundRect(new android.graphics.RectF(b),r,r,android.graphics.Path.Direction.CW);c.clipPath(clip);
+                        for(int x=b.left,i=0;x<b.right;x+=pane,i++){
+                            paint.setColor(glass[i%glass.length]);
+                            c.drawRect(x,b.top,Math.min(x+pane-lead,b.right),b.top+rim,paint);
+                            c.drawRect(x,b.bottom-rim,Math.min(x+pane-lead,b.right),b.bottom,paint);
+                        }
+                        for(int y=b.top+rim,i=1;y<b.bottom-rim;y+=pane,i++){
+                            paint.setColor(glass[i%glass.length]);
+                            c.drawRect(b.left,y,b.left+rim,Math.min(y+pane-lead,b.bottom-rim),paint);
+                            c.drawRect(b.right-rim,y,b.right,Math.min(y+pane-lead,b.bottom-rim),paint);
+                        }
+                        c.restore();
+                    }
+                    @Override public void setAlpha(int a){}
+                    @Override public void setColorFilter(android.graphics.ColorFilter f){}
+                    @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+                });
+                LinearLayout options=new LinearLayout(activity);options.setOrientation(LinearLayout.VERTICAL);
+                options.setBackgroundColor(0xff2c2326);surface.addView(options);
                 for(var choice:choices){
                     Button pick=new Button(activity);workbenchKey(activity,pick,choice.label(),KeyStyle.PICK);
-                    pick.setContentDescription(choice.label());
-                    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,activity.dp(48));
-                    p.bottomMargin=activity.dp(3);options.addView(pick,p);
+                    pick.setContentDescription(choice.label());options.addView(pick,new LinearLayout.LayoutParams(-1,activity.dp(48)));
                     pick.setOnClickListener(w->{closeChoices();choice.action().run();});
                 }
+                android.graphics.Rect available=new android.graphics.Rect();add.getWindowVisibleDisplayFrame(available);
+                int w=Math.min(activity.dp(260),Math.max(activity.dp(120),available.width()-activity.dp(24)));
+                android.widget.PopupWindow popup=new android.widget.PopupWindow(surface,w,-2,true);
+                popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                popup.setOutsideTouchable(true);popup.setElevation(activity.dp(10));
+                popup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED);
+                int max=popup.getMaxAvailableHeight(add,0,true);
+                popup.setHeight(Math.min(choices.size()*activity.dp(48)+2*rim,Math.max(activity.dp(48),max)));
+                openChoices=popup;
+                popup.setOnDismissListener(()->{if(openChoices==popup)openChoices=null;});
+                popup.showAsDropDown(add,0,0,Gravity.START);
             });
             return entry;
         }
         private void closeChoices(){
-            if(openChoices!=null){openChoices.setVisibility(View.GONE);openChoices=null;}
+            if(openChoices!=null){
+                var popup=openChoices;openChoices=null;popup.dismiss();
+            }
         }
+        @Override public void onStop(){closeChoices();super.onStop();}
         private LinearLayout branchHeader(MainActivity activity,LinearLayout parent,String title,String help,Runnable remove){
             LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);parent.addView(line);
             Button x=new Button(activity);workbenchKey(activity,x,"×",KeyStyle.REMOVE);x.setContentDescription("Remove "+title);
@@ -485,35 +521,57 @@ public final class MainActivity extends Activity {
             android.graphics.drawable.GradientDrawable paper=new android.graphics.drawable.GradientDrawable();
             paper.setColor(0xff251e20);paper.setCornerRadius(activity.dp(10));paper.setStroke(activity.dp(1),RAIL);
             record.setBackground(paper);record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
-            TextView folio=activity.text("Certificate folio",21,BRASS);
+            TextView folio=activity.text("Certificate workbench",21,BRASS);
             folio.setTypeface(Typeface.create("serif",Typeface.BOLD));folio.setGravity(Gravity.CENTER);
             folio.setPadding(activity.dp(8),activity.dp(9),activity.dp(8),activity.dp(7));
             android.graphics.drawable.GradientDrawable cap=new android.graphics.drawable.GradientDrawable();
             float apex=activity.dp(30), foot=activity.dp(4);
             cap.setColor(0xff48252d);cap.setStroke(activity.dp(1),RAIL);
             cap.setCornerRadii(new float[]{apex,apex,apex,apex,foot,foot,foot,foot});
-            folio.setBackground(cap);record.addView(folio,new LinearLayout.LayoutParams(-1,-2));
-            TextView subjectHeading=activity.text("Subject",17,BRASS);
-            subjectHeading.setTypeface(Typeface.create("serif",Typeface.BOLD));
-            withInfo(activity,record,subjectHeading,"Subject","The identity this key represents. Your CA may change requested attributes when issuing a certificate.");
-            LinearLayout subjectInputs=rail(activity,record);
-            LinearLayout certificateSections=rail(activity,record);
-            extensionsBranch=panel(activity,certificateSections,0);
-            LinearLayout extensions=branchHeader(activity,extensionsBranch,"Extensions",
-                "Optional additions to the certificate. Keybound adds the client-auth usage profile automatically.",
-                ()->{clearSan();extensionsBranch.setVisibility(View.GONE);updateAddButtons();});
-            sanBranch=panel(activity,extensions,0);
+            LinearLayout crown=new LinearLayout(activity);crown.setOrientation(LinearLayout.VERTICAL);
+            crown.setBackground(cap);record.addView(crown,new LinearLayout.LayoutParams(-1,-2));
+            View crest=new View(activity){
+                private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(android.graphics.Canvas c){
+                    float x=getWidth()/2f,y=getHeight()/2f+activity.dp(3),u=activity.dp(1);
+                    paint.setColor(0xffb28b54);paint.setStrokeWidth(2*u);
+                    for(int side:new int[]{-1,1}){
+                        float a=x+side*21*u,b=x+side*49*u,d=x+side*91*u;
+                        c.drawLine(a,y-8*u,b,y-8*u,paint);c.drawLine(b,y-8*u,b+side*10*u,y,paint);
+                        c.drawLine(b+side*10*u,y,d,y,paint);c.drawCircle(d,y,3*u,paint);
+                        c.drawLine(a,y+8*u,d-side*9*u,y+8*u,paint);
+                    }
+                    var wheel=new android.graphics.Path();
+                    for(int i=0;i<48;i++){
+                        double angle=i*Math.PI/24;float r=(i%4==0||i%4==3?20:23)*u;
+                        float a=x+(float)Math.cos(angle)*r,b=y+(float)Math.sin(angle)*r;
+                        if(i==0)wheel.moveTo(a,b);else wheel.lineTo(a,b);
+                    }
+                    wheel.close();paint.setColor(0xffa48854);c.drawPath(wheel,paint);
+                    paint.setColor(0xff50282c);c.drawCircle(x,y,17*u,paint);
+                    paint.setColor(BRASS);
+                    c.save();c.rotate(45,x,y-5*u);paint.setStyle(android.graphics.Paint.Style.STROKE);
+                    paint.setStrokeWidth(u);c.drawRect(x-3*u,y-8*u,x+3*u,y-2*u,paint);c.restore();
+                    paint.setStyle(android.graphics.Paint.Style.FILL);
+                    c.drawLine(x,y-1*u,x,y+10*u,paint);c.drawLine(x,y+8*u,x+5*u,y+8*u,paint);
+                }
+            };
+            crest.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            crown.addView(crest,new LinearLayout.LayoutParams(-1,activity.dp(50)));
+            folio.setPadding(activity.dp(8),0,activity.dp(8),activity.dp(8));
+            crown.addView(folio,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout subjectInputs=panel(activity,record,0);
+            sanBranch=new LinearLayout(activity);sanBranch.setOrientation(LinearLayout.VERTICAL);
             LinearLayout sanInputs=branchHeader(activity,sanBranch,"Alternative names (SAN)",
-                "Additional identities associated with the key, such as DNS names and email addresses.",
-                ()->{clearSan();updateAddButtons();});
-            String[] labels={"Sign-in username (CN)","Device (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email"};
-            String[] hints={"The username you use on your server","Device name and model","Organization","Two-letter country code","State or region","City","host.example.com","name@example.com"};
+                "Additional names or email addresses associated with this identity.",()->{clearSan();updateAddButtons();});
+            String[] labels=FIELD_TYPES;
+            String[] hints={"Required","Team or device","Organization","Two-letter country code","State or region","City","host.example.com","name@example.com"};
             for(int i=0;i<labels.length;i++){
                 String key=CsrSubject.KEYS[i];
                 LinearLayout parent=i>=6?sanInputs:subjectInputs;
                 LinearLayout row=panel(activity,parent,0);
                 LinearLayout inputParent=row;
-                if(i!=0){
+                {
                     LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);
                     row.addView(line,new LinearLayout.LayoutParams(-1,-2));
                     inputParent=new LinearLayout(activity);inputParent.setOrientation(LinearLayout.VERTICAL);
@@ -533,18 +591,14 @@ public final class MainActivity extends Activity {
                 field.setBackgroundTintList(new android.content.res.ColorStateList(
                     new int[][]{new int[]{android.R.attr.state_focused},new int[]{}},new int[]{BRASS,RAIL}));
                 field.setHint(hints[i]);field.setContentDescription(labels[i]);fields.put(key,field);
-                if(i!=0){
-                    boolean show=saved!=null?saved.getBoolean("show_"+key):!field.getText().toString().isEmpty();
+                {
+                    boolean show=saved!=null?saved.getBoolean("show_"+key,i==0):i==0||!field.getText().toString().isEmpty();
                     row.setVisibility(show?View.VISIBLE:View.GONE);
                 }
             }
-            addSubject=addRow(activity,subjectInputs,"Add subject field",1,6);
+            record.addView(sanBranch,new LinearLayout.LayoutParams(-1,-2));
             addSan=addRow(activity,sanInputs,"Add alternative name",6,8);
-            extensionAdd=actionRow(activity,extensions,"Add extension",()->List.of(new FieldChoice("Alternative names (SAN)",()->{sanBranch.setVisibility(View.VISIBLE);updateAddButtons();})));
-            rootAdd=actionRow(activity,certificateSections,"Add certificate section",()->List.of(new FieldChoice("Extensions",()->{extensionsBranch.setVisibility(View.VISIBLE);updateAddButtons();})));
-            boolean hasSan=optionalFields.get("dns").getVisibility()==View.VISIBLE||optionalFields.get("email").getVisibility()==View.VISIBLE;
-            sanBranch.setVisibility(hasSan||(saved!=null&&saved.getBoolean("san_open"))?View.VISIBLE:View.GONE);
-            extensionsBranch.setVisibility(sanBranch.getVisibility()==View.VISIBLE||(saved!=null&&saved.getBoolean("extensions_open"))?View.VISIBLE:View.GONE);
+            rootAdd=addRow(activity,record,"Add certificate field",0,8);
             updateAddButtons();
             if(fresh)name=activity.input(form,"Label in Keybound (optional)",saved==null?"":saved.getString("name",""),301);
             for(String key:new String[]{"cn","email","o","c","st","l"}){
@@ -558,10 +612,10 @@ public final class MainActivity extends Activity {
                 field.setOnClickListener(v->{if(!suggestions.isEmpty())field.showDropDown();});
             }
             Button account=new Button(activity);account.setText("Suggest from an Android account…");account.setAllCaps(false);
-            withInfo(activity,form,account,"Account suggestions","Tap username or email for values from saved identities, or choose an Android account. Country suggestions use your device locale.");
+            withInfo(activity,form,account,"Account suggestions","Tap Main name or Email for values from saved identities, or choose an Android account. Country suggestions use your device locale.");
             account.setOnClickListener(v->{try{startActivityForResult(android.accounts.AccountManager.newChooseAccountIntent(null,null,null,"Choose an account to suggest CSR username/email",null,null,null),401);}catch(Exception e){new AlertDialog.Builder(activity).setMessage("Account chooser unavailable: "+KeyboundApp.error(e)).setPositiveButton("OK",null).show();}});
             preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
-            withInfo(activity,pages[pages.length-1],preview,"Certificate fields","CN is the exact login username. OU can describe the device. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
+            withInfo(activity,pages[pages.length-1],preview,"Certificate fields","CN is the main name. OU can describe a team or device. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
             android.text.TextWatcher watcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){updatePreview();}public void afterTextChanged(android.text.Editable s){}};
             for(EditText field:fields.values())field.addTextChangedListener(watcher);updatePreview();
             if(fresh){
@@ -696,16 +750,16 @@ public final class MainActivity extends Activity {
             if(request!=401||result!=Activity.RESULT_OK||data==null)return;
             String account=data.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME);if(account==null||account.trim().isEmpty())return;
             List<String> choices=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
-            try{CsrSubject.commonName(account);choices.add("Use account name as CN: "+account);actions.add(()->fields.get("cn").setText(account));}catch(IllegalArgumentException ignored){}
+            try{CsrSubject.commonName(account);choices.add("Use account name as CN: "+account);actions.add(()->{showOptional("cn");fields.get("cn").setText(account);});}catch(IllegalArgumentException ignored){}
             int at=account.indexOf('@');
-            if(at>0){String local=account.substring(0,at);try{CsrSubject.commonName(local);choices.add("Use local part as CN: "+local);actions.add(()->fields.get("cn").setText(local));}catch(IllegalArgumentException ignored){} }
+            if(at>0){String local=account.substring(0,at);try{CsrSubject.commonName(local);choices.add("Use local part as CN: "+local);actions.add(()->{showOptional("cn");fields.get("cn").setText(local);});}catch(IllegalArgumentException ignored){} }
             try{new CsrSubject(Map.of("cn","validation","email",account));choices.add("Use as email SAN: "+account);actions.add(()->{showOptional("email");fields.get("email").setText(account);});}catch(IllegalArgumentException ignored){}
             if(choices.isEmpty()){new AlertDialog.Builder(getActivity()).setMessage("This account name cannot be used as a CN or email SAN. Enter the server username manually.").setPositiveButton("OK",null).show();return;}
             new AlertDialog.Builder(getActivity()).setTitle("Account suggestions — choose the server identity").setItems(choices.toArray(new String[0]),(d,which)->actions.get(which).run()).setNegativeButton("Cancel",null).show();
         }
         @Override public void onSaveInstanceState(Bundle saved){
             super.onSaveInstanceState(saved);
-saved.putBoolean("extensions_open",extensionsBranch.getVisibility()==View.VISIBLE);saved.putBoolean("san_open",sanBranch.getVisibility()==View.VISIBLE);saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
+            saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
             for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
             for(Map.Entry<String,LinearLayout> field:optionalFields.entrySet())saved.putBoolean("show_"+field.getKey(),field.getValue().getVisibility()==View.VISIBLE);
             if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);
