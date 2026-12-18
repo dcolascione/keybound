@@ -2,14 +2,14 @@ name: Keybound
 
 on:
   push:
-    branches: [main]
+    branches: [main, keybound-preview]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   build:
-    if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
+    if: github.repository == 'dcolascione/keybound' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/keybound-preview')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
