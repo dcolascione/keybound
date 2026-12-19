@@ -13,6 +13,18 @@ openssl req -in "$fixture_dir/rsa.csr" -pubkey -noout | openssl pkey -pubin -out
 cmp "$fixture_dir/rsa-public.der" "$fixture_dir/rsa-verified.der"
 openssl req -in "$fixture_dir/rich.csr" -verify -noout
 python3 tests/verify-csr.py "$fixture_dir"
+for profile in only-eku only-ku neither explicit; do
+    openssl req -in "$fixture_dir/$profile.csr" -verify -noout -text > "$fixture_dir/$profile.txt"
+done
+grep -q 'TLS Web Client Authentication' "$fixture_dir/only-eku.txt"
+grep -q 'DNS:device.example' "$fixture_dir/only-eku.txt"
+if grep -q 'X509v3 Key Usage:' "$fixture_dir/only-eku.txt"; then exit 1; fi
+grep -q 'X509v3 Key Usage: critical' "$fixture_dir/only-ku.txt"
+grep -q 'Digital Signature' "$fixture_dir/only-ku.txt"
+if grep -q 'X509v3 Extended Key Usage:' "$fixture_dir/only-ku.txt"; then exit 1; fi
+if grep -Eq 'X509v3 (Extended )?Key Usage:' "$fixture_dir/neither.txt"; then exit 1; fi
+grep -q 'Digital Signature' "$fixture_dir/explicit.txt"
+grep -q 'TLS Web Client Authentication' "$fixture_dir/explicit.txt"
 openssl req -in "$fixture_dir/phone.csr" -verify -noout
 openssl req -in "$fixture_dir/phone.csr" -noout -subject -nameopt RFC2253
 openssl req -in "$fixture_dir/updated-username.csr" -verify -noout

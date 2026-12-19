@@ -1,12 +1,38 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#65E3C1</item>
+        <item name="android:colorAccent">#E5CDA0</item>
+        <item name="android:colorBackground">#20191B</item>
+        <item name="android:colorForeground">#F2E6D5</item>
+        <item name="android:colorButtonNormal">#48252D</item>
+        <item name="android:textColorPrimary">#F2E6D5</item>
+        <item name="android:textColorSecondary">#C9B6A4</item>
+        <item name="android:buttonStyle">@style/KeyboundButton</item>
+        <item name="android:alertDialogTheme">@style/KeyboundDialog</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#0C1420</item>
-        <item name="android:navigationBarColor">#0C1420</item>
-        <item name="android:statusBarColor">#0C1420</item>
+        <item name="android:windowBackground">#20191B</item>
+        <item name="android:navigationBarColor">#20191B</item>
+        <item name="android:statusBarColor">#20191B</item>
         <item name="android:windowActionModeOverlay">true</item>
+    </style>
+
+    <style name="KeyboundButton" parent="android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/keybound_button</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:textColor">@color/keybound_button_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+    </style>
+
+    <style name="KeyboundDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#E5CDA0</item>
+        <item name="android:colorBackground">#2B2224</item>
+        <item name="android:colorForeground">#F2E6D5</item>
+        <item name="android:textColorPrimary">#F2E6D5</item>
+        <item name="android:textColorSecondary">#C9B6A4</item>
     </style>
 </resources>

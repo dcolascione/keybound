@@ -14,7 +14,7 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private static final int APPROVE=10,EXPORT=11,IMPORT=12,EXPORT_SUPPORT=13,NOTIFY_CSR=14;
-    private static final int BG=0xff0c1420,CARD=0xff162231,TEXT=0xffedf4fa,MUTED=0xffa5b7c8,ACCENT=0xff65e3c1;
+    private static final int BG=KeyboundPalette.INK,CARD=KeyboundPalette.PANEL,TEXT=KeyboundPalette.TEXT,MUTED=KeyboundPalette.MUTED,ACCENT=KeyboundPalette.BRASS;
     private KeyboundApp app;
     private LinearLayout identities,detail;
     private TextView approvalState,detailTitle,detailState,detailInfo,detailWarning,status;
@@ -39,7 +39,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(20),dp(24),dp(20),dp(32));scroll.addView(content);
         LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);content.addView(heading);
-        TextView title=text("Keybound",36,TEXT);title.setTypeface(null,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=text("Keybound",36,ACCENT);title.setTypeface(Typeface.SERIF,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button menu=new Button(this);menu.setText("☰");menu.setContentDescription("Menu");heading.addView(menu);
         menu.setOnClickListener(v->{
             PopupMenu popup=new PopupMenu(this,menu);
@@ -206,7 +206,7 @@ public final class MainActivity extends Activity {
         if(app.rows.isEmpty())identities.addView(text("No identities yet. Add one to request a CA certificate or create a self-signed certificate.",14,MUTED));
         for(IdentityRow row:app.rows){
             LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));
-            GradientDrawable background=new GradientDrawable();background.setColor(row.alias.equals(app.selectedAlias)?0xff223c48:BG);background.setCornerRadius(dp(10));item.setBackground(background);
+            GradientDrawable background=new GradientDrawable();background.setColor(row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG);background.setCornerRadius(dp(7));background.setStroke(dp(1),row.alias.equals(app.selectedAlias)?ACCENT:KeyboundPalette.SEAM);item.setBackground(background);
             TextView name=text(row.name,17,TEXT);name.setTypeface(null,Typeface.BOLD);item.addView(name);
             item.addView(text("CN: "+row.requestedCn,13,MUTED));item.addView(text(row.stage,14,ACCENT));
             item.addView(text(row.hardware+" · Expires "+row.expires,12,MUTED));
@@ -275,25 +275,82 @@ public final class MainActivity extends Activity {
         private ScrollView scroll;
         private int step;
         private boolean fresh;
-        private final Map<String,LinearLayout> optionalFields=new LinkedHashMap<>();
-        private static final String[] FIELD_TYPES={"Main name (CN)","Organizational unit (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email"};
-        private LinearLayout addSan,sanBranch,rootAdd;
+        private static final String[] FIELD_TYPES={"Main name (CN)","Organizational unit (OU)","Organization (O)","Country (C)","State (ST)","City (L)","DNS name","Email","Key usage","Extended key usage"};
+        private static final String[] FIELD_HINTS={"Required","Team or device","Organization","Two-letter country code","State or region","City","host.example.com","name@example.com"};
         private static final String[] FIELD_HELP={
-            "The main name attached to this identity. Keybound requires it for a client certificate.",
-            "An optional Organizational Unit. Your CA may use it for a team or a device description.",
-            "The organization associated with this identity. Include it only if your CA expects it.",
-            "A two-letter country code, such as US. This is an optional subject attribute.",
+            "The main name attached to this identity. Keybound requires it. X.509 limits the common name to 64 characters (RFC 5280, Appendix A).",
+            "A team, department or device description, if your CA expects it.",
+            "The organization associated with this identity.",
+            "A two-letter country code, such as US.",
             "The state, province, or region associated with this identity.",
             "The city or locality associated with this identity.",
-            "DNS hostnames for this identity, not URLs or IP addresses. Separate multiple names with commas.",
-            "Email addresses for this identity. Separate multiple addresses with commas."
+            "An additional identity. Enter one DNS hostname here, not a URL or IP address. Use + for another name.",
+            "An additional identity. Enter one email address here. Use + for another address.",
+            "Digital signature lets the key prove its identity with a signature. Remove this row to leave Key Usage out of the request. Self-signed Keybound certificates always include it.",
+            "TLS client authentication identifies this certificate as a client credential. Remove this row to leave Extended Key Usage out of the request. Self-signed Keybound certificates always include it."
         };
+        private static final int[] IDENTITY_TYPES={0,6,7}, ATTRIBUTE_TYPES={1,2,3,4,5,8,9};
+        private record FieldRow(int kind,LinearLayout view,TextView value,Button remove,TextView error){}
+        private final List<FieldRow> fields=new ArrayList<>();
+        private final boolean[] csrUsage={true,true};
+        private LinearLayout identityRows,attributeRows,identityAdd,attributeAdd;
         private EnrollmentKey enrollmentKey;
         private CheckBox unlocked,recentAuth,rawRsa;private Spinner authMethod;
-        private LinearLayout authOptions;
-        private final Map<String,EditText> fields=new LinkedHashMap<>();
-        private CsrSubject subject(){Map<String,String> values=new LinkedHashMap<>();for(String key:CsrSubject.KEYS)values.put(key,fields.get(key).getText().toString());return new CsrSubject(values);}
-        private void updatePreview(){try{preview.setText("Requested certificate\n"+subject().preview());preview.setTextColor(TEXT);}catch(IllegalArgumentException e){preview.setText(e.getMessage());preview.setTextColor(0xffffb6a6);}}
+        private LinearLayout authOptions,advancedOptions;
+        private static boolean repeated(int kind){return kind==6||kind==7;}
+        private static boolean usage(int kind){return kind>=8;}
+        private static String usageValue(int kind){return kind==8?"digitalSignature":"clientAuth";}
+        private FieldRow firstField(int kind){
+            for(FieldRow row:fields)if(row.kind()==kind)return row;
+            return null;
+        }
+        private CsrSubject subject(boolean explain){
+            MainActivity activity=(MainActivity)getActivity();
+            FieldRow cn=firstField(0);
+            if(cn==null){
+                if(explain)showFieldError(addField(activity,0,""),"Enter a main name.");
+                throw new IllegalArgumentException("Enter a main name.");
+            }
+            Map<String,String> values=new LinkedHashMap<>();
+            values.put("ku","omit");values.put("eku","omit");
+            int names=0;
+            for(FieldRow row:fields){
+                int kind=row.kind();String key=CsrSubject.KEYS[kind],value=row.value().getText().toString().trim();
+                if(usage(kind)){values.put(key,usageValue(kind));continue;}
+                try{
+                    if(value.isEmpty())throw new IllegalArgumentException(kind==0?"Enter a main name.":"Enter a value or remove this row.");
+                    if(kind==0)CsrSubject.commonName(value);
+                    else{
+                        if(repeated(kind)){
+                            if(value.indexOf(',')>=0||value.codePoints().anyMatch(Character::isWhitespace))
+                                throw new IllegalArgumentException("Enter one value per row. Use + for another.");
+                            if(++names>16)throw new IllegalArgumentException("Use at most 16 additional names.");
+                        }
+                        new CsrSubject(Map.of("cn","validation",key,value));
+                    }
+                }catch(IllegalArgumentException e){
+                    String message=kind==0 && value.codePointCount(0,value.length())>64
+                        ?"Main name is limited to 64 characters (X.509).":e.getMessage();
+                    if(explain)showFieldError(row,message);
+                    throw e;
+                }
+                if(repeated(kind))values.merge(key,value,(a,b)->a+", "+b);
+                else values.put(key,value);
+            }
+            if(selfSigned()){values.put("ku","digitalSignature");values.put("eku","clientAuth");}
+            return new CsrSubject(values);
+        }
+        private void showFieldError(FieldRow row,String message){
+            if(step!=0){step=0;showStep();}
+            row.error().setText(message);row.error().setVisibility(View.VISIBLE);row.value().requestFocus();
+            row.value().post(()->row.value().requestRectangleOnScreen(
+                new android.graphics.Rect(0,0,row.value().getWidth(),row.value().getHeight()),false));
+        }
+        private void updatePreview(){
+            if(preview==null)return;
+            try{preview.setText((selfSigned()?"Self-signed certificate":"Certificate signing request")+"\n"+subject(false).preview());preview.setTextColor(TEXT);}
+            catch(IllegalArgumentException e){preview.setText("Check the certificate fields.");preview.setTextColor(0xffffb6a6);}
+        }
         private static void withInfo(MainActivity activity,LinearLayout parent,View control,String title,String explanation){
             LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(control,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
@@ -316,27 +373,77 @@ public final class MainActivity extends Activity {
             view.setPadding(activity.dp(indent),0,0,0);parent.addView(view,new LinearLayout.LayoutParams(-1,-2));return view;
         }
         private boolean selfSigned(){return type.getCheckedRadioButtonId()==362;}
-        private void showOptional(String key){
-            LinearLayout row=optionalFields.get(key);
-            if(row!=null){
-                row.setVisibility(View.VISIBLE);updateAddButtons();
+        private void updateAddButtons(){
+            if(identityAdd!=null)identityAdd.setVisibility(View.VISIBLE);
+            if(attributeAdd!=null)attributeAdd.setVisibility(
+                Arrays.stream(ATTRIBUTE_TYPES).anyMatch(i->firstField(i)==null)?View.VISIBLE:View.GONE);
+            for(FieldRow row:fields)if(usage(row.kind())){
+                row.remove().setEnabled(!selfSigned());
+                row.remove().setAlpha(selfSigned()?.35f:1f);
             }
         }
-        private boolean hasAvailableField(int first,int end){
-            for(int i=first;i<end;i++)
-                if(optionalFields.get(CsrSubject.KEYS[i]).getVisibility()!=View.VISIBLE)return true;
-            return false;
+        private void updateIssuance(MainActivity activity){
+            for(int kind:new int[]{8,9}){
+                FieldRow row=firstField(kind);
+                boolean show=selfSigned()||csrUsage[kind-8];
+                if(show&&row==null)addField(activity,kind,"");
+                else if(!show&&row!=null){fields.remove(row);attributeRows.removeView(row.view());}
+            }
+            updateAddButtons();updatePreview();
         }
-        private void updateAddButtons(){
-            sanBranch.setVisibility(hasAvailableField(6,8)&&
-                optionalFields.get("dns").getVisibility()!=View.VISIBLE&&
-                optionalFields.get("email").getVisibility()!=View.VISIBLE?View.GONE:View.VISIBLE);
-            addSan.setVisibility(hasAvailableField(6,8)?View.VISIBLE:View.GONE);
-            rootAdd.setVisibility(hasAvailableField(0,8)?View.VISIBLE:View.GONE);
+        private FieldRow addField(MainActivity activity,int kind,String value){
+            LinearLayout parent=Arrays.stream(IDENTITY_TYPES).anyMatch(i->i==kind)?identityRows:attributeRows;
+            LinearLayout line=panel(activity,parent,0);
+            LinearLayout controls=new LinearLayout(activity);controls.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(controls,new LinearLayout.LayoutParams(-1,-2));
+            String label=FIELD_TYPES[kind];
+            Button remove=new Button(activity);workbenchKey(activity,remove,"×",KeyStyle.REMOVE);
+            remove.setContentDescription("Remove "+label);remove.setTooltipText("Remove "+label);
+            addRemoveTarget(activity,controls,remove);
+            LinearLayout container=new LinearLayout(activity);container.setOrientation(LinearLayout.VERTICAL);
+            controls.addView(container,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout group=new LinearLayout(activity);group.setOrientation(LinearLayout.VERTICAL);
+            final TextView field;
+            if(usage(kind)){
+                group.addView(activity.text(label,14,MUTED));
+                field=activity.text(kind==8?"Digital signature":"TLS client authentication",16,TEXT);
+                group.addView(field);
+            }else{
+                EditText input=activity.input(group,label,value,View.generateViewId());
+                input.setSaveEnabled(false);input.setHint(FIELD_HINTS[kind]);input.setContentDescription(label);
+                input.setBackgroundTintList(new android.content.res.ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_focused},new int[]{}},new int[]{BRASS,RAIL}));
+                if(kind==6||kind==7)input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|
+                    (kind==6?android.text.InputType.TYPE_TEXT_VARIATION_URI:android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS));
+                field=input;
+            }
+            withInfo(activity,container,group,label,FIELD_HELP[kind]);
+            TextView error=activity.text("",13,0xffffb6a6);
+            error.setVisibility(View.GONE);error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            group.addView(error);
+            if(field instanceof EditText input)input.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){error.setVisibility(View.GONE);}
+                public void afterTextChanged(android.text.Editable s){}
+            });
+            FieldRow row=new FieldRow(kind,line,field,remove,error);
+            fields.add(row);
+            // New rows appear above their section's + button.
+            View add=parent==identityRows?identityAdd:attributeAdd;
+            if(add!=null){parent.removeView(add);parent.addView(add,new LinearLayout.LayoutParams(-1,-2));}
+            remove.setOnClickListener(v->{closeChoices();if(usage(kind))csrUsage[kind-8]=false;fields.remove(row);parent.removeView(line);updateAddButtons();});
+            updateAddButtons();
+            return row;
         }
         private static final int BRASS=0xffe5cda0, RAIL=0xff94754e, DIALOG_INK=0xff20191b;
         private android.widget.PopupWindow openChoices;
         private record FieldChoice(String label,Runnable action){}
+        private static void addSectionHeading(MainActivity activity,LinearLayout parent,String title){
+            TextView heading=activity.text(title,18,BRASS);
+            heading.setTypeface(Typeface.create("serif",Typeface.BOLD));
+            heading.setPadding(activity.dp(5),activity.dp(14),0,activity.dp(3));
+            parent.addView(heading);
+        }
         private static LinearLayout rail(MainActivity activity,LinearLayout parent){
             LinearLayout view=new LinearLayout(activity){
                 private final android.graphics.Paint wire=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -379,15 +486,17 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48));
             p.setMarginEnd(activity.dp(3));parent.addView(button,p);
         }
-        private LinearLayout addRow(MainActivity activity,LinearLayout parent,String label,int first,int end){
+        private LinearLayout addRow(MainActivity activity,LinearLayout parent,String label,int[] kinds){
             return actionRow(activity,parent,label,()->{
                 List<FieldChoice> choices=new ArrayList<>();
-                for(int i=first;i<end;i++){
-                    final String key=CsrSubject.KEYS[i];
-                    if(optionalFields.get(key).getVisibility()!=View.VISIBLE)
-                        choices.add(new FieldChoice(FIELD_TYPES[i],()->{
-                            showOptional(key);
-                            fields.get(key).requestFocus();
+                for(int kind:kinds){
+                    if(repeated(kind)||firstField(kind)==null)
+                        choices.add(new FieldChoice(FIELD_TYPES[kind],()->{
+                            if(usage(kind))csrUsage[kind-8]=true;
+                            FieldRow row=addField(activity,kind,"");
+                            if(!usage(kind))row.value().requestFocus();
+                            row.view().post(()->row.view().requestRectangleOnScreen(
+                                new android.graphics.Rect(0,0,row.view().getWidth(),row.view().getHeight()),false));
                         }));
                 }
                 return choices;
@@ -460,25 +569,6 @@ public final class MainActivity extends Activity {
             }
         }
         @Override public void onStop(){closeChoices();super.onStop();}
-        private LinearLayout branchHeader(MainActivity activity,LinearLayout parent,String title,String help,Runnable remove){
-            LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);parent.addView(line);
-            Button x=new Button(activity);workbenchKey(activity,x,"×",KeyStyle.REMOVE);x.setContentDescription("Remove "+title);
-            addRemoveTarget(activity,line,x);
-            x.setOnClickListener(v->{closeChoices();remove.run();});
-            LinearLayout main=new LinearLayout(activity);main.setOrientation(LinearLayout.VERTICAL);
-            line.addView(main,new LinearLayout.LayoutParams(0,-2,1));
-            TextView heading=activity.text(title,17,BRASS);
-            heading.setTypeface(Typeface.create("serif",Typeface.BOLD));
-            withInfo(activity,main,heading,title,help);
-            return rail(activity,parent);
-        }
-        private void clearSan(){
-            for(String key:new String[]{"dns","email"}){
-                fields.get(key).setText("");
-                optionalFields.get(key).setVisibility(View.GONE);
-            }
-            sanBranch.setVisibility(View.GONE);
-        }
         private static void structureNode(MainActivity activity,LinearLayout parent,CertificateStructure.Node node){
             final String value=node.value();
             String title=node.name()+" · "+(value.isEmpty()?"Read-only":value);
@@ -503,17 +593,17 @@ public final class MainActivity extends Activity {
             LinearLayout content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);
             content.setPadding(activity.dp(22),activity.dp(10),activity.dp(22),activity.dp(12));
             pages=new LinearLayout[fresh?3:2];for(int i=0;i<pages.length;i++)pages[i]=panel(activity,content,0);
-            pages[pages.length-1].addView(activity.text("Choose how this client certificate will be issued.",15,MUTED));
+
             type=new RadioGroup(activity);
             RadioButton ca=new RadioButton(activity);ca.setId(361);ca.setText("Request from a certificate authority (CSR)");type.addView(ca);
             RadioButton self=new RadioButton(activity);self.setId(362);self.setText("Self-sign on this device");type.addView(self);
-            pages[pages.length-1].addView(type);
-            LinearLayout selfOptions=panel(activity,pages[pages.length-1],18);
+
+            LinearLayout selfOptions=new LinearLayout(activity);selfOptions.setOrientation(LinearLayout.VERTICAL);
             selfOptions.addView(activity.text("No CA is involved. The issuer is the subject you entered. Configure your server to trust this certificate explicitly.",14,MUTED));
             int suggested=getArguments().getInt("self_signed_draft_days",0);
             validDays=activity.input(selfOptions,"Expires after (days)",saved==null?Integer.toString(suggested>0?suggested:365):saved.getString("valid_days","365"),363);
             validDays.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-            type.setOnCheckedChangeListener((v,i)->{selfOptions.setVisibility(i==362?View.VISIBLE:View.GONE);if(isResumed()&&getDialog()!=null)showStep();});
+            type.setOnCheckedChangeListener((v,i)->{selfOptions.setVisibility(i==362?View.VISIBLE:View.GONE);if(identityRows!=null)updateIssuance(activity);});
             type.check((saved==null?suggested>0:saved.getBoolean("wizard_self"))?362:361);
             selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
             LinearLayout form=pages[0];
@@ -560,64 +650,38 @@ public final class MainActivity extends Activity {
             crown.addView(crest,new LinearLayout.LayoutParams(-1,activity.dp(50)));
             folio.setPadding(activity.dp(8),0,activity.dp(8),activity.dp(8));
             crown.addView(folio,new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout subjectInputs=panel(activity,record,0);
-            sanBranch=new LinearLayout(activity);sanBranch.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout sanInputs=branchHeader(activity,sanBranch,"Alternative names (SAN)",
-                "Additional names or email addresses associated with this identity.",()->{clearSan();updateAddButtons();});
-            String[] labels=FIELD_TYPES;
-            String[] hints={"Required","Team or device","Organization","Two-letter country code","State or region","City","host.example.com","name@example.com"};
-            for(int i=0;i<labels.length;i++){
-                String key=CsrSubject.KEYS[i];
-                LinearLayout parent=i>=6?sanInputs:subjectInputs;
-                LinearLayout row=panel(activity,parent,0);
-                LinearLayout inputParent=row;
-                {
-                    LinearLayout line=new LinearLayout(activity);line.setGravity(Gravity.CENTER_VERTICAL);
-                    row.addView(line,new LinearLayout.LayoutParams(-1,-2));
-                    inputParent=new LinearLayout(activity);inputParent.setOrientation(LinearLayout.VERTICAL);
-                    Button remove=new Button(activity);workbenchKey(activity,remove,"×",KeyStyle.REMOVE);
-                    String action="Remove "+labels[i];remove.setContentDescription(action);remove.setTooltipText(action);
-                    addRemoveTarget(activity,line,remove);
-                    line.addView(inputParent,new LinearLayout.LayoutParams(0,-2,1));
-                    optionalFields.put(key,row);
-                    remove.setOnClickListener(v->{
-                        closeChoices();fields.get(key).setText("");
-                        row.setVisibility(View.GONE);updateAddButtons();
-                    });
-                }
-                LinearLayout fieldGroup=new LinearLayout(activity);fieldGroup.setOrientation(LinearLayout.VERTICAL);
-                withInfo(activity,inputParent,fieldGroup,labels[i],FIELD_HELP[i]);
-                EditText field=activity.input(fieldGroup,labels[i],saved==null?getArguments().getString(key,""):saved.getString(key,""),320+i);
-                field.setBackgroundTintList(new android.content.res.ColorStateList(
-                    new int[][]{new int[]{android.R.attr.state_focused},new int[]{}},new int[]{BRASS,RAIL}));
-                field.setHint(hints[i]);field.setContentDescription(labels[i]);fields.put(key,field);
-                {
-                    boolean show=saved!=null?saved.getBoolean("show_"+key,i==0):i==0||!field.getText().toString().isEmpty();
-                    row.setVisibility(show?View.VISIBLE:View.GONE);
+            TextView issueHeading=activity.text("Issue as",16,BRASS);
+            issueHeading.setPadding(activity.dp(5),activity.dp(10),0,0);record.addView(issueHeading);
+            record.addView(type);
+            record.addView(selfOptions);
+            addSectionHeading(activity,record,"Names and identities");
+            identityRows=rail(activity,record);
+            addSectionHeading(activity,record,"Certificate attributes");
+            attributeRows=rail(activity,record);
+            identityAdd=addRow(activity,identityRows,"Add a name or identity",IDENTITY_TYPES);
+            attributeAdd=addRow(activity,attributeRows,"Add a certificate attribute",ATTRIBUTE_TYPES);
+            for(int kind:new int[]{8,9})csrUsage[kind-8]=saved==null
+                ?!getArguments().getString(CsrSubject.KEYS[kind],"").equals("omit")
+                :saved.getBoolean("csr_usage_"+kind,true);
+            ArrayList<Integer> savedKinds=saved==null?null:saved.getIntegerArrayList("field_kinds");
+            ArrayList<String> savedValues=saved==null?null:saved.getStringArrayList("field_values");
+            if(savedKinds!=null&&savedValues!=null){
+                for(int i=0;i<savedKinds.size();i++)addField(activity,savedKinds.get(i),savedValues.get(i));
+            }else{
+                for(int kind=0;kind<FIELD_TYPES.length;kind++){
+                    String value=getArguments().getString(CsrSubject.KEYS[kind],"");
+                    if(repeated(kind)){
+                        if(!value.isEmpty())for(String item:value.split(",\\s*"))addField(activity,kind,item);
+                    }else if(usage(kind)){
+                        if(!value.equals("omit"))addField(activity,kind,"");
+                    }else if(kind==0||!value.isEmpty())addField(activity,kind,value);
                 }
             }
-            record.addView(sanBranch,new LinearLayout.LayoutParams(-1,-2));
-            addSan=addRow(activity,sanInputs,"Add alternative name",6,8);
-            rootAdd=addRow(activity,record,"Add certificate field",0,8);
-            updateAddButtons();
+            updateIssuance(activity);
             if(fresh)name=activity.input(form,"Label in Keybound (optional)",saved==null?"":saved.getString("name",""),301);
-            for(String key:new String[]{"cn","email","o","c","st","l"}){
-                LinkedHashSet<String> suggestions=new LinkedHashSet<>();
-                for(String alias:activity.app.catalog.aliases()){
-                    String value=activity.app.catalog.store(alias).prefs.getString(key.equals("cn")?"cn":"csr_"+key,"");if(!value.isEmpty())suggestions.add(value);
-                }
-                if(key.equals("c")){String country=activity.getResources().getConfiguration().getLocales().get(0).getCountry();if(country.matches("[A-Z]{2}"))suggestions.add(country);}
-                AutoCompleteTextView field=(AutoCompleteTextView)fields.get(key);field.setThreshold(1);
-                field.setAdapter(new ArrayAdapter<String>(activity,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(suggestions)));
-                field.setOnClickListener(v->{if(!suggestions.isEmpty())field.showDropDown();});
-            }
-            Button account=new Button(activity);account.setText("Suggest from an Android account…");account.setAllCaps(false);
-            withInfo(activity,form,account,"Account suggestions","Tap Main name or Email for values from saved identities, or choose an Android account. Country suggestions use your device locale.");
-            account.setOnClickListener(v->{try{startActivityForResult(android.accounts.AccountManager.newChooseAccountIntent(null,null,null,"Choose an account to suggest CSR username/email",null,null,null),401);}catch(Exception e){new AlertDialog.Builder(activity).setMessage("Account chooser unavailable: "+KeyboundApp.error(e)).setPositiveButton("OK",null).show();}});
             preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
-            withInfo(activity,pages[pages.length-1],preview,"Certificate fields","CN is the main name. OU can describe a team or device. Enter actual DNS names in the DNS field, not the device name. SAN fields accept comma-separated values. The CA decides which requested fields appear in the issued certificate.");
-            android.text.TextWatcher watcher=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){updatePreview();}public void afterTextChanged(android.text.Editable s){}};
-            for(EditText field:fields.values())field.addTextChangedListener(watcher);updatePreview();
+            pages[pages.length-1].addView(preview);
+            updatePreview();
             if(fresh){
                 LinearLayout keyForm=pages[1];
                 withInfo(activity,keyForm,activity.text("Key type",18,TEXT),"Key type",
@@ -637,18 +701,30 @@ public final class MainActivity extends Activity {
                 keyForm.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
                 keyForm.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
                 LinearLayout rsaOptions=new LinearLayout(activity);rsaOptions.setOrientation(LinearLayout.VERTICAL);keyForm.addView(rsaOptions);
-                rawRsa=new CheckBox(activity);rawRsa.setText("Try Conscrypt TLS 1.3 compatibility");rawRsa.setTextColor(TEXT);
+                Button advanced=new Button(activity);advanced.setAllCaps(false);advanced.setText("Advanced  ▸");
+                rsaOptions.addView(advanced);
+                advancedOptions=panel(activity,rsaOptions,0);
+                LinearLayout rsaControl=panel(activity,advancedOptions,0);
+                boolean wasAdvanced=saved!=null&&saved.getBoolean("rsa_advanced");
+                advancedOptions.setVisibility(wasAdvanced?View.VISIBLE:View.GONE);
+                if(wasAdvanced)advanced.setText("Advanced  ▾");
+                advanced.setOnClickListener(v->{
+                    boolean open=advancedOptions.getVisibility()!=View.VISIBLE;
+                    advancedOptions.setVisibility(open?View.VISIBLE:View.GONE);
+                    advanced.setText(open?"Advanced  ▾":"Advanced  ▸");
+                });
+                rawRsa=new CheckBox(activity);rawRsa.setText("RSA compatibility mode");rawRsa.setTextColor(TEXT);
                 rawRsa.setChecked(saved!=null&&saved.getBoolean("rsa_raw_compat",false));
-                withInfo(activity,rsaOptions,rawRsa,"Conscrypt TLS 1.3 compatibility",
-                    "Lets Android’s TLS library format RSA-PSS and use StrongBox for the private-key operation. An app you grant access to can use raw RSA with this non-exportable key. This option is for client authentication, not encryption.");
-                rsaOptions.setVisibility(enrollmentKey.supportsRawRsa?View.VISIBLE:View.GONE);
+                withInfo(activity,rsaControl,rawRsa,"RSA compatibility mode",
+                    "Leave this off unless an Android app rejects this key during TLS client authentication. Enabling it lets apps you grant access to perform raw RSA operations with this key, not just standard signatures. The private key still cannot be exported.");
+                rsaControl.setVisibility(enrollmentKey.supportsRawRsa?View.VISIBLE:View.GONE);
                 chooseKey.setOnClickListener(v->EnrollmentKeyPicker.show(activity,activity.app.deviceSupport,enrollmentKey,key->{
                     enrollmentKey=key;
                     chooseKey.setText(key.label+"  ▾");
-                    rsaOptions.setVisibility(key.supportsRawRsa?View.VISIBLE:View.GONE);
+                    rsaControl.setVisibility(key.supportsRawRsa?View.VISIBLE:View.GONE);
                     if(!key.supportsRawRsa)rawRsa.setChecked(false);
                 }));
-                withInfo(activity,keyForm,activity.text("Key use",18,TEXT),"Key use",
+                withInfo(activity,keyForm,activity.text("When apps can use this key",18,TEXT),"When apps can use this key",
                     "Both options are off by default. You can combine them, but changing either after creation requires a new key and certificate.");
                 unlocked=new CheckBox(activity);unlocked.setText("Require the phone to be unlocked");unlocked.setTextColor(TEXT);
                 boolean unlockSupported=Build.VERSION.SDK_INT>=35;unlocked.setEnabled(unlockSupported);
@@ -670,7 +746,11 @@ public final class MainActivity extends Activity {
                 authMethod.setSelection(saved==null?0:saved.getInt("use_auth_index",0));authOptions.addView(authMethod);
                 authOptions.setVisibility(recentAuth.isChecked()?View.VISIBLE:View.GONE);
                 recentAuth.setOnCheckedChangeListener((v,checked)->authOptions.setVisibility(checked?View.VISIBLE:View.GONE));
-                challenge=activity.input(keyForm,"CA attestation challenge (optional hex)",saved==null?"":saved.getString("challenge",""),303);challenge.setHint("Blank = random challenge");
+                LinearLayout challengeGroup=new LinearLayout(activity);challengeGroup.setOrientation(LinearLayout.VERTICAL);
+                challenge=activity.input(challengeGroup,"Challenge from your CA",saved==null?"":saved.getString("challenge",""),303);
+                challenge.setHint("Automatic if blank");
+                withInfo(activity,advancedOptions,challengeGroup,"Challenge from your CA",
+                    "If your CA gave you a one-time value in hex, paste it here. Android includes it in the signed hardware attestation so the CA can verify it was made for this request. Otherwise Keybound generates 32 random bytes automatically. A locally generated value cannot prove freshness to a CA that did not provide it.");
             }
             scroll=new ScrollView(activity);scroll.addView(content);
             return new AlertDialog.Builder(activity).setTitle("Certificate wizard").setView(scroll)
@@ -680,7 +760,7 @@ public final class MainActivity extends Activity {
             if(!selfSigned())return 0;
             int days;
             try{days=Integer.parseInt(validDays.getText().toString().trim());}catch(NumberFormatException e){days=0;}
-            if(days<1||days>3650){validDays.setError("Enter 1 to 3650 days.");validDays.requestFocus();throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
+            if(days<1||days>3650){if(step!=0){step=0;showStep();}validDays.setError("Enter 1 to 3650 days.");validDays.requestFocus();throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
             return days;
         }
         private void showStep(){
@@ -717,9 +797,15 @@ public final class MainActivity extends Activity {
             showStep();
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(step>0){step--;showStep();}});
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                CsrSubject subject;try{subject=subject();}catch(IllegalArgumentException e){updatePreview();new AlertDialog.Builder(getActivity()).setTitle("Check certificate fields").setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
-                if(step<pages.length-1){step++;showStep();return;}
+                CsrSubject subject;try{subject=subject(true);}catch(IllegalArgumentException e){return;}
                 int validity;try{validity=days();}catch(IllegalArgumentException ignored){return;}
+                if(fresh&&step==1){
+                    String compact=challenge.getText().toString().replaceAll("\\s","");
+                    if(!compact.isEmpty()&&(!compact.matches("[0-9a-fA-F]+")||compact.length()%2!=0||compact.length()<32||compact.length()>256)){
+                        challenge.setError("Paste the CA’s hex value (16–128 bytes), or leave blank.");challenge.requestFocus();return;
+                    }
+                }
+                if(step<pages.length-1){step++;showStep();return;}
                 MainActivity activity=(MainActivity)getActivity();KeyboundApp app=activity.app;if(activity.occupied()){preview.setText("Wait for the current operation to finish.");return;}
                 String alias=getArguments().getString("alias");
                 if(alias==null){
@@ -745,25 +831,15 @@ public final class MainActivity extends Activity {
                 dismiss();
             });
         }
-        @Override public void onActivityResult(int request,int result,Intent data){
-            super.onActivityResult(request,result,data);
-            if(request!=401||result!=Activity.RESULT_OK||data==null)return;
-            String account=data.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME);if(account==null||account.trim().isEmpty())return;
-            List<String> choices=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
-            try{CsrSubject.commonName(account);choices.add("Use account name as CN: "+account);actions.add(()->{showOptional("cn");fields.get("cn").setText(account);});}catch(IllegalArgumentException ignored){}
-            int at=account.indexOf('@');
-            if(at>0){String local=account.substring(0,at);try{CsrSubject.commonName(local);choices.add("Use local part as CN: "+local);actions.add(()->{showOptional("cn");fields.get("cn").setText(local);});}catch(IllegalArgumentException ignored){} }
-            try{new CsrSubject(Map.of("cn","validation","email",account));choices.add("Use as email SAN: "+account);actions.add(()->{showOptional("email");fields.get("email").setText(account);});}catch(IllegalArgumentException ignored){}
-            if(choices.isEmpty()){new AlertDialog.Builder(getActivity()).setMessage("This account name cannot be used as a CN or email SAN. Enter the server username manually.").setPositiveButton("OK",null).show();return;}
-            new AlertDialog.Builder(getActivity()).setTitle("Account suggestions — choose the server identity").setItems(choices.toArray(new String[0]),(d,which)->actions.get(which).run()).setNegativeButton("Cancel",null).show();
-        }
         @Override public void onSaveInstanceState(Bundle saved){
             super.onSaveInstanceState(saved);
             saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
-            for(String key:CsrSubject.KEYS)saved.putString(key,fields.get(key).getText().toString());
-            for(Map.Entry<String,LinearLayout> field:optionalFields.entrySet())saved.putBoolean("show_"+field.getKey(),field.getValue().getVisibility()==View.VISIBLE);
+            ArrayList<Integer> kinds=new ArrayList<>();ArrayList<String> values=new ArrayList<>();
+            for(FieldRow row:fields){kinds.add(row.kind());values.add(row.value().getText().toString());}
+            saved.putIntegerArrayList("field_kinds",kinds);saved.putStringArrayList("field_values",values);
+            for(int kind:new int[]{8,9})saved.putBoolean("csr_usage_"+kind,csrUsage[kind-8]);
             if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);
-                saved.putBoolean("rsa_raw_compat",rawRsa.isChecked());saved.putBoolean("use_unlocked",unlocked.isChecked());saved.putBoolean("use_recent_auth",recentAuth.isChecked());
+                saved.putBoolean("rsa_raw_compat",rawRsa.isChecked());saved.putBoolean("rsa_advanced",advancedOptions.getVisibility()==View.VISIBLE);saved.putBoolean("use_unlocked",unlocked.isChecked());saved.putBoolean("use_recent_auth",recentAuth.isChecked());
                 saved.putString("use_auth_seconds",authSeconds.getText().toString());saved.putInt("use_auth_index",authMethod.getSelectedItemPosition());}
         }
     }
@@ -858,7 +934,7 @@ public final class MainActivity extends Activity {
         app.main.postDelayed(()->{if(isDestroyed()||isFinishing()||!hasWindowFocus()||!app.pickerWaiting||request!=app.pickerRequest)return;app.pickerWaiting=false;app.showResult("Android has not returned a certificate-picker result after 15 seconds. Retry and report your Android version if no picker appears.");},Math.max(500,15000-(SystemClock.elapsedRealtime()-app.pickerStarted)));
     }
     private LinearLayout card(LinearLayout parent){
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));GradientDrawable bg=new GradientDrawable();bg.setColor(CARD);bg.setCornerRadius(dp(16));box.setBackground(bg);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));GradientDrawable bg=new GradientDrawable();bg.setColor(CARD);bg.setCornerRadius(dp(9));bg.setStroke(dp(1),KeyboundPalette.SEAM);box.setBackground(bg);
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(16);parent.addView(box,params);return box;
     }
     private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}
@@ -867,7 +943,7 @@ public final class MainActivity extends Activity {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);parent.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
     }
     private Button button(LinearLayout parent,String label,Runnable action){
-        Button button=new Button(this);button.setText(label);button.setAllCaps(false);button.setTextColor(ACCENT);button.setTextSize(14);
+        Button button=new Button(this);button.setText(label);button.setAllCaps(false);button.setTextSize(14);
         button.setOnClickListener(v->{try{action.run();}catch(Exception e){app.showResult(KeyboundApp.error(e));}});LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(7);parent.addView(button,params);controls.add(button);return button;
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}

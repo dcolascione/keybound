@@ -22,8 +22,8 @@ import java.util.*;
 import org.json.*;
 
 final class DeviceSupportView extends LinearLayout {
-    private static final int INK=0xffedf4fa, MUTED=0xffa5b7c8, CARD=0xff162231,
-        ALTERNATE=0xff1b2b39, LINE=0xff2e4352, PASS=0xff86ecd0, FAIL=0xffffbab0;
+    private static final int INK=KeyboundPalette.TEXT, MUTED=KeyboundPalette.MUTED, CARD=KeyboundPalette.PANEL,
+        ALTERNATE=KeyboundPalette.ALTERNATE, LINE=KeyboundPalette.SEAM, PASS=0xffbdd9a7, FAIL=0xffffbab0;
     private final TextView status;
     private final TextView filter;
     private final TextView matchCount;
@@ -232,7 +232,7 @@ final class DeviceSupportView extends LinearLayout {
     private RippleDrawable ripple(){
         GradientDrawable mask=new GradientDrawable();
         mask.setColor(Color.WHITE);
-        return new RippleDrawable(ColorStateList.valueOf(0x35ffffff),null,mask);
+        return new RippleDrawable(ColorStateList.valueOf(0x35e5cda0),null,mask);
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
 

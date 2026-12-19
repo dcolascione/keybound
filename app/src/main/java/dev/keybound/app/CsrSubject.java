@@ -6,7 +6,7 @@ import javax.security.auth.x500.X500Principal;
 
 /** Typed subject fields and SAN requests; no distinguished-name string interpolation. */
 public final class CsrSubject {
-    public static final String[] KEYS={"cn","ou","o","c","st","l","dns","email"};
+    public static final String[] KEYS={"cn","ou","o","c","st","l","dns","email","ku","eku"};
     private final Map<String,String> values;
     public CsrSubject(Map<String,String> input){
         Map<String,String> normalized=new LinkedHashMap<>();
@@ -23,7 +23,17 @@ public final class CsrSubject {
         List<String> dns=names(normalized.get("dns"),false),email=names(normalized.get("email"),true);
         if(dns.size()+email.size()>16)throw new IllegalArgumentException("Use at most 16 alternative names.");
         normalized.put("dns",String.join(", ",dns));normalized.put("email",String.join(", ",email));
+        checkUsage(normalized.get("ku"),"digitalSignature","Key usage");
+        checkUsage(normalized.get("eku"),"clientAuth","Extended key usage");
         values=Collections.unmodifiableMap(normalized);
+    }
+    private static void checkUsage(String value,String allowed,String label){
+        if(!value.isEmpty()&&!value.equals("default")&&!value.equals("omit")&&!value.equals(allowed))
+            throw new IllegalArgumentException("Unsupported "+label.toLowerCase(Locale.ROOT)+".");
+    }
+    private boolean requestUsage(String key,String explicit,boolean dedicatedClient,boolean endEntity){
+        String value=get(key);
+        return endEntity||value.equals(explicit)||(dedicatedClient&&!value.equals("omit"));
     }
     public static CsrSubject commonName(String cn){return new CsrSubject(Collections.singletonMap("cn",cn));}
     public String get(String key){return values.getOrDefault(key,"");}
@@ -33,7 +43,14 @@ public final class CsrSubject {
         String result=new X500Principal(subjectDer()).getName(X500Principal.RFC2253);
         if(!get("dns").isEmpty())result+="\nDNS SAN: "+get("dns");
         if(!get("email").isEmpty())result+="\nEmail SAN: "+get("email");
+        if(!get("ku").isEmpty())result+="\nKey usage: "+usageLabel(get("ku"),"Digital signature");
+        if(!get("eku").isEmpty())result+="\nExtended key usage: "+usageLabel(get("eku"),"TLS client authentication");
         return result;
+    }
+    private static String usageLabel(String value,String explicit){
+        if(value.equals("omit"))return "Leave to CA";
+        if(value.equals("default"))return explicit+" (default)";
+        return explicit;
     }
     private static void validateText(String label,String value,int limit){
         if(value.codePointCount(0,value.length())>limit||value.codePoints().anyMatch(c->Character.isISOControl(c)||(c>=0xd800&&c<=0xdfff)))
@@ -93,9 +110,10 @@ public final class CsrSubject {
         for(String email:names(get("email"),true))names=Pki.join(names,Pki.der(0x81,email.getBytes(StandardCharsets.US_ASCII)));
         byte[] extensions=names.length==0?new byte[0]:Pki.der(0x30,Pki.join(
             Pki.hex("0603551d11"),Pki.der(0x04,Pki.der(0x30,names))));
-        if(dedicatedClient)extensions=Pki.join(extensions,
-            Pki.hex("300e0603551d0f0101ff040403020780"),
-            Pki.hex("30130603551d25040c300a06082b06010505070302"));
+        if(requestUsage("ku","digitalSignature",dedicatedClient,endEntity))
+            extensions=Pki.join(extensions,Pki.hex("300e0603551d0f0101ff040403020780"));
+        if(requestUsage("eku","clientAuth",dedicatedClient,endEntity))
+            extensions=Pki.join(extensions,Pki.hex("30130603551d25040c300a06082b06010505070302"));
         if(endEntity)extensions=Pki.join(Pki.hex("300c0603551d130101ff04023000"),extensions);
         return Pki.der(0x30,extensions);
     }

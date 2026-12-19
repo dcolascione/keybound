@@ -122,49 +122,51 @@ tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'
 wait_for_text 'Certificate workbench'
-if grep -q 'text="Organization (O)"' "$tmp/window.xml"; then
-  echo 'Field picker visible before opening it' >&2; exit 1
-fi
-tap 'Add certificate field'
-tap 'Organization (O)'
-wait_for_text 'Remove Organization (O)'
-tap 'About Organization (O)'
-wait_for_text 'Organization (O)'
-tap OK
-tap 'Add certificate field'
-wait_for_text 'DNS name'
-if grep -Eq 'text="(Extensions|Serial number)"' "$tmp/window.xml"; then
-  echo 'Section wrapper or issuer-only field exposed in CSR picker' >&2; exit 1
-fi
-tap 'DNS name'
-wait_for_text 'Remove DNS name'
-tap 'Add alternative name'
-tap 'Email'
-wait_for_text 'Remove Email'
-tap 'Remove DNS name'
-wait_for_text 'Remove Email'
-tap 'Remove Email'
+wait_for_text 'Self-sign on this device'
+tap 'Self-sign on this device'
+wait_for_text 'Expires after (days)'
+tap 'Request from a certificate authority (CSR)'
+tap Next
+wait_for_text 'Enter a main name.'
 tap 'Remove Main name (CN)'
-tap 'Add certificate field'
-tap 'Main name (CN)'
-tap Required # Hint uniquely identifies the actual CN input, not its separate label.
+tap Next
+wait_for_text 'Remove Main name (CN)'
+wait_for_text 'Enter a main name.'
+tap Required
 "${a[@]}" shell input text preview
 wait_for_text 'text="preview"'
-# UIAutomator can report button bounds under the visible software keyboard.
-ime=$("${a[@]}" shell dumpsys input_method)
-if grep -Eq 'mInputShown=true|mIsInputViewShown=true' <<< "$ime"; then
-  "${a[@]}" shell input keyevent KEYCODE_BACK
+hide_ime(){
+  local ime
+  ime=$("${a[@]}" shell dumpsys input_method)
+  if grep -Eq 'mInputShown=true|mIsInputViewShown=true' <<< "$ime"; then
+    "${a[@]}" shell input keyevent KEYCODE_BACK
+  fi
+}
+hide_ime
+tap 'Add a name or identity'
+wait_for_text 'DNS name'
+if grep -Eq 'text="(Extensions|Serial number|Alternative names \(SAN\)|Organization \(O\))"' "$tmp/window.xml"; then
+  echo 'Unexpected nesting, attributes, or issuer-only field in identity picker' >&2; exit 1
 fi
-wait_for_text 'text="preview"'
+tap 'DNS name'
+tap host.example.com
+"${a[@]}" shell input text first.example.com
+hide_ime
+tap 'Add a name or identity'
+tap 'DNS name'
+tap host.example.com
+"${a[@]}" shell input text second.example.com
+hide_ime
+tap 'Remove DNS name'
+wait_for_text 'text="second.example.com"'
+tap 'Remove DNS name'
 tap Next
 wait_for_text '2 of 3 · Hardware key'
 tap Next
 wait_for_text '3 of 3 · Review'
+wait_for_text 'Digital signature'
 if grep -q 'View certificate structure' "$tmp/window.xml"; then
   echo 'Unexpected duplicate tree in Review' >&2; exit 1
 fi
-tap 'Self-sign on this device'
-wait_for_text 'Expires after (days)'
-tap Back
 tap Cancel
-echo 'Passed Android UI: fields-first selector, review, and self-signed expiry.'
+echo 'Passed Android UI: issuance choice, CN recovery, repeatable names, and client usage review.'

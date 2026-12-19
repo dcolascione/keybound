@@ -53,6 +53,19 @@ public final class PkiHarness {
             Files.write(dir.resolve("rsa-public.der"),rsaPair.getPublic().getEncoded());
             CsrSubject dedicated=new CsrSubject(Map.of("cn","dedicated-rsa","dns","device.example"));
             Files.writeString(dir.resolve("dedicated-rsa.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(rsaPair,dedicated,true)));
+            CsrSubject onlyEku=new CsrSubject(Map.of("cn","only-eku","ku","omit","eku","default","dns","device.example"));
+            CsrSubject onlyKu=new CsrSubject(Map.of("cn","only-ku","ku","digitalSignature","eku","omit"));
+            CsrSubject neither=new CsrSubject(Map.of("cn","neither","ku","omit","eku","omit"));
+            CsrSubject explicit=new CsrSubject(Map.of("cn","explicit","ku","digitalSignature","eku","clientAuth"));
+            for(CsrSubject fixture:List.of(onlyEku,onlyKu,neither,explicit)){
+                Files.writeString(dir.resolve(fixture.cn()+".csr"),Pki.pem("CERTIFICATE REQUEST",
+                    Pki.csr(rsaPair,fixture,fixture!=explicit)));
+            }
+            X509Certificate fixed=Pki.certificates(Pki.selfSigned(rsaPair,neither,1,java.time.Instant.now())).get(0);
+            if(!fixed.getKeyUsage()[0]||!List.of("1.3.6.1.5.5.7.3.2").equals(fixed.getExtendedKeyUsage())
+                ||fixed.getBasicConstraints()!=-1)throw new AssertionError("Self-sign must keep client-only defaults");checks++;
+            reject("unsafe Key usage",()->new CsrSubject(Map.of("cn","alice","ku","keyCertSign")));
+            reject("unsafe Extended key usage",()->new CsrSubject(Map.of("cn","alice","eku","serverAuth")));
             KeyPair other=generator.generateKeyPair();
             reject("TLS raw signature public-key mismatch",()->Pki.checkTlsSigning(new KeyPair(other.getPublic(),pair.getPrivate())));
             Files.writeString(dir.resolve("phone.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(pair,"Alice, CN=literal + ☃")));

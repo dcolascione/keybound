@@ -102,7 +102,7 @@ public final class Pki {
     }
     public static void validateCommonName(String commonName) {
         if (commonName.trim().isEmpty() || commonName.codePointCount(0,commonName.length()) > 64 || commonName.chars().anyMatch(Character::isISOControl))
-            throw new IllegalArgumentException("Username / Common Name (CN) must contain 1–64 printable characters.");
+            throw new IllegalArgumentException("Main name (CN) must contain 1–64 printable characters (X.509).");
     }
     public static byte[] csr(KeyPair pair, String commonName) throws Exception {
         return csr(pair,CsrSubject.commonName(commonName));
