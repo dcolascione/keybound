@@ -150,6 +150,12 @@ tap 'Main name (CN)'
 tap Required # Hint uniquely identifies the actual CN input, not its separate label.
 "${a[@]}" shell input text preview
 wait_for_text 'text="preview"'
+# UIAutomator can report button bounds under the visible software keyboard.
+ime=$("${a[@]}" shell dumpsys input_method)
+if grep -Eq 'mInputShown=true|mIsInputViewShown=true' <<< "$ime"; then
+  "${a[@]}" shell input keyevent KEYCODE_BACK
+fi
+wait_for_text 'text="preview"'
 tap Next
 wait_for_text '2 of 3 · Hardware key'
 tap Next
