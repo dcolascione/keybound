@@ -22,6 +22,9 @@ PYXML
 }
 trap 'diagnose "$?" "$LINENO" "$BASH_COMMAND"' ERR
 "${a[@]}" shell wm dismiss-keyguard
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  "${a[@]}" shell settings put global "$scale" 0
+done
 "${a[@]}" install -r "$apk"
 "${a[@]}" shell am force-stop dev.keybound.app
 "${a[@]}" shell am start -W -n dev.keybound.app/.MainActivity
@@ -38,11 +41,11 @@ ui(){
 tap(){
   local x y i
   for i in $(seq 1 6); do
-    if ui && read -r x y < <(python3 - "$tmp/window.xml" "$1" <<'PY'
+    if ui && read -r x y < <(python3 - "$tmp/window.xml" "$1" 2>/dev/null <<'PY'
 import re, sys, xml.etree.ElementTree as E
 needle = sys.argv[2].casefold()
 for e in E.parse(sys.argv[1]).iter("node"):
-    if needle in {(e.get(k) or "").casefold() for k in ("text", "content-desc")}:
+    if e.get("enabled") == "true" and needle in {(e.get(k) or "").casefold() for k in ("text", "content-desc")}:
         x, y, right, bottom = map(int, re.findall(r"\d+", e.get("bounds")))
         print((x + right) // 2, (y + bottom) // 2)
         break
@@ -56,6 +59,7 @@ PY
     fi
     sleep 1
   done
+  printf 'No enabled UI node: %s\n' "$1" >&2
   return 1
 }
 wait_for_text(){
@@ -80,8 +84,23 @@ wait_for_results(){
   "${a[@]}" logcat -d -s AndroidRuntime
   return 1
 }
-tap Menu
-tap 'Device Support'
+open_menu_item(){
+  local label="$1" n
+  for n in 1 2 3; do
+    if ui && grep -qF "text=\"$label\"" "$tmp/window.xml"; then
+      tap "$label"
+      return
+    fi
+    tap Menu
+    if ui && grep -qF "text=\"$label\"" "$tmp/window.xml"; then
+      tap "$label"
+      return
+    fi
+  done
+  printf 'Menu never showed: %s\n' "$label" >&2
+  return 1
+}
+open_menu_item 'Device Support'
 wait_for_results
 grep -q 'content-desc="Sort by Profile' "$tmp/window.xml"
 grep -q 'content-desc="Sort by Software' "$tmp/window.xml"
@@ -92,12 +111,10 @@ tap Refresh
 wait_for_results refreshed
 echo 'Passed Android UI: Device Support scan, table, filter dialog and refresh.'
 "${a[@]}" shell input keyevent KEYCODE_BACK
-tap Menu
-tap 'About Keybound'
+open_menu_item 'About Keybound'
 wait_for_text 'BSD 3-Clause'
 tap Close
-tap Menu
-tap Settings
+open_menu_item Settings
 wait_for_text 'Remind me 24 hours after I mark a CSR as sent'
 tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
