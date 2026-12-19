@@ -41,10 +41,12 @@ ui(){
 tap(){
   local x y i
   for i in $(seq 1 6); do
-    if ui && read -r x y < <(python3 - "$tmp/window.xml" "$1" 2>/dev/null <<'PY'
+    if ui && read -r x y < <(python3 - "$tmp/window.xml" "$1" "${2:-}" 2>/dev/null <<'PY'
 import re, sys, xml.etree.ElementTree as E
 needle = sys.argv[2].casefold()
 for e in E.parse(sys.argv[1]).iter("node"):
+    if sys.argv[3] and e.get("class") != sys.argv[3]:
+        continue
     if e.get("enabled") == "true" and needle in {(e.get(k) or "").casefold() for k in ("text", "content-desc")}:
         x, y, right, bottom = map(int, re.findall(r"\d+", e.get("bounds")))
         print((x + right) // 2, (y + bottom) // 2)
@@ -145,7 +147,9 @@ tap 'Remove Email'
 tap 'Remove Main name (CN)'
 tap 'Add certificate field'
 tap 'Main name (CN)'
+tap 'Main name (CN)' android.widget.EditText
 "${a[@]}" shell input text preview
+wait_for_text 'text="preview"'
 tap Next
 wait_for_text '2 of 3 · Hardware key'
 tap Next
