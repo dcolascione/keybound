@@ -1,9 +1,13 @@
 name: Keybound private preview
 
-# Run from main; app code comes from the dedicated preview branch.
-# Create a short-lived RSA recipient certificate locally and pass only its
-# base64-encoded DER certificate. Keep the matching private key offline.
+# Run trusted workflow code from main and rebuild the exact preview SHA on
+# runners without signing secrets. The signing runner never checks out app code.
+# The only automatic output on GitHub is encrypted to the public recipient below.
 on:
+  workflow_run:
+    workflows: [Keybound]
+    branches: [keybound-preview]
+    types: [completed]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -18,7 +22,49 @@ on:
 permissions: {}
 
 jobs:
+  authorize:
+    if: >-
+      github.repository == 'dcolascione/keybound' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && github.actor_id == '331322') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'keybound-preview' &&
+        github.event.workflow_run.workflow_id == 445511249 &&
+        github.event.workflow_run.head_repository.id == 1488418501 &&
+        github.event.workflow_run.actor.id == 331322 &&
+        github.event.workflow_run.run_attempt == 1))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.source.outputs.source_sha }}
+    steps:
+      - name: Verify preview protection and select source commit
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            # Reject runs created before owner-only protection went into effect.
+            jq -e '.workflow_run.created_at >= "2026-12-19T00:04:04Z"' "$GITHUB_EVENT_PATH" >/dev/null
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/keybound-preview" |
+            jq -e '[.[] | select(.ruleset_id == 29952645) | .type] |
+              (. | index("creation") != null) and
+              (. | index("update") != null) and
+              (. | index("deletion") != null)' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/keybound-preview" --jq .object.sha)" = "$SOURCE_SHA"
+          printf 'source_sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: authorize
     if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -32,7 +78,7 @@ jobs:
       - name: Verify selected source commit
         shell: bash
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
@@ -71,7 +117,7 @@ jobs:
           retention-days: 1
 
   emulator:
-    needs: build
+    needs: [authorize, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     permissions:
@@ -84,7 +130,7 @@ jobs:
       - name: Verify selected source commit
         shell: bash
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
@@ -147,7 +193,7 @@ jobs:
           bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk"
 
   sign:
-    needs: [build, emulator]
+    needs: [authorize, build, emulator]
     if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -179,7 +225,7 @@ jobs:
       - name: Validate preview recipient certificate
         shell: bash
         env:
-          RECIPIENT_CERT: ${{ inputs.recipient_cert }}
+          RECIPIENT_CERT: ${{ inputs.recipient_cert || 'MIIEJzCCAo+gAwIBAgIUPa3Ct9HL4hB0FaCzb6L5GJTBOvYwDQYJKoZIhvcNAQELBQAwIzEhMB8GA1UEAwwYS2V5Ym91bmQtcHJpdmF0ZS1wcmV2aWV3MB4XDTI2MTIxOTAwMDQ1OVoXDTI3MTIxOTAwMDQ1OVowIzEhMB8GA1UEAwwYS2V5Ym91bmQtcHJpdmF0ZS1wcmV2aWV3MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzSLI4F/Cf86Aw3tKQsTEmATWYFQIlZv5KCbM3e7fM2ozeUn7slPEz9mRBg8/cTjz9GnQyzZ+V4BE+vsClXkm6fqJjlr07nokvvbZcVVgLyNQYI/jr1DthfQDPA3a9FbqeQ4Pu95uGAqGFOLAcSAqk0evrIGj1w6WFeCc2wSF5DKVIHooAJUCacCE3pbbjRVXwKMQFZUvIOFGkuy8d+wg335JeZjDJvNNL85sXJgaX+ocb3lHU7gBcujjhe9eWjpI2148vVenhbK3mw0UW7WjZqzW9eiDAo0T/1OTky3+1LFntc0RWr6fZ36CqJJofofoYVaj4gtrLOogxqfoIx2T14eJ+cx9gOlnC7E5fcrkvHj96xHW+QTKxbPHxR2NBHTb6ZwtLBWWuwGlCOEBG7oclqYywwuKCd2jNqih6Qz9+4sDBTHDFndIztt/mm8A/55lWy1kJvjnNEL5iPI+uhWLh54nMd82MdsoCVO8OT+zZzTOKTrmnBQSN7j13HJcc3t7AgMBAAGjUzBRMB0GA1UdDgQWBBSn7l0BzI4VkSXH3SYN9+wh6PdATzAfBgNVHSMEGDAWgBSn7l0BzI4VkSXH3SYN9+wh6PdATzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQAutO2a1E8677vA0OztURnPUS68UvKwsbxmOaD99Sj+CKZ+QfpRNvCpBbuBKi6i+c0gPDpv0SZatHiVeBrXD2Jbl4VMye1IlmcDQy+l9AU4C0nfj1gjXl7QBfq05z1OuEnqBxk6oTCfyDv68p1MtXVlbRwtd5Ul38Peu1d+vaEflRzFbyqe0Y3IACSFE208X/yrIWiLYF0gzm+grUotvNR1kB3SbIlWYPMWH01IxT/oFw1H/D4dyIjhWBocPutkadh6U1JCnxe1ufGUOiCMFYK+7VxEvwA4iDcY6sk0RXfO2o0/6189hk1omZthnuV2lqRE+qBlh2a1t59tjzcBjHrsez+H2VFNjK+zNH3xYQiFmLnEc6W/RvEIk3fOxHaHCh5Er7TU9RQlMyP0QXkpTf3fsz5fF0Xt3ue+CsA1ZL0h+yGrLV0Ho809KZoZCkolhQLGh7pxaAARSZT5hzLMZP5VyO3wA7Nrh7LXF92vvEcfHt2IefBnOR0kEh0Jzpd0Bvw=' }}
         run: |
           set -euo pipefail
           [[ "$RECIPIENT_CERT" =~ ^[A-Za-z0-9+/=]+$ && ${#RECIPIENT_CERT} -le 8192 ]]
@@ -227,7 +273,7 @@ jobs:
       - name: Encrypt the APK before uploading to the public repository
         shell: bash
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
