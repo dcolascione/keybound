@@ -147,7 +147,7 @@ tap 'Remove Email'
 tap 'Remove Main name (CN)'
 tap 'Add certificate field'
 tap 'Main name (CN)'
-tap 'Main name (CN)' android.widget.EditText
+tap Required # Hint uniquely identifies the actual CN input, not its separate label.
 "${a[@]}" shell input text preview
 wait_for_text 'text="preview"'
 tap Next
