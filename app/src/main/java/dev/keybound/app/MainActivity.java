@@ -700,23 +700,15 @@ public final class MainActivity extends Activity {
                 chooseKey.setText(enrollmentKey.label+"  ▾");
                 keyForm.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
                 keyForm.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
-                LinearLayout rsaOptions=new LinearLayout(activity);rsaOptions.setOrientation(LinearLayout.VERTICAL);keyForm.addView(rsaOptions);
-                Button advanced=new Button(activity);advanced.setAllCaps(false);advanced.setText("Advanced  ▸");
-                rsaOptions.addView(advanced);
-                advancedOptions=panel(activity,rsaOptions,0);
-                LinearLayout rsaControl=panel(activity,advancedOptions,0);
-                boolean wasAdvanced=saved!=null&&saved.getBoolean("rsa_advanced");
-                advancedOptions.setVisibility(wasAdvanced?View.VISIBLE:View.GONE);
-                if(wasAdvanced)advanced.setText("Advanced  ▾");
-                advanced.setOnClickListener(v->{
-                    boolean open=advancedOptions.getVisibility()!=View.VISIBLE;
-                    advancedOptions.setVisibility(open?View.VISIBLE:View.GONE);
-                    advanced.setText(open?"Advanced  ▾":"Advanced  ▸");
-                });
-                rawRsa=new CheckBox(activity);rawRsa.setText("RSA compatibility mode");rawRsa.setTextColor(TEXT);
+                addSectionHeading(activity,keyForm,"Private-key operations");
+                CheckBox sign=new CheckBox(activity);sign.setText("Sign");sign.setChecked(true);sign.setEnabled(false);
+                withInfo(activity,keyForm,sign,"Sign",
+                    "Required to create certificate requests and authenticate as a TLS client. Keybound identity keys are not authorized to decrypt.");
+                LinearLayout rsaControl=panel(activity,keyForm,0);
+                rawRsa=new CheckBox(activity);rawRsa.setText("Allow raw RSA signing");rawRsa.setTextColor(TEXT);
                 rawRsa.setChecked(saved!=null&&saved.getBoolean("rsa_raw_compat",false));
-                withInfo(activity,rsaControl,rawRsa,"RSA compatibility mode",
-                    "Leave this off unless an Android app rejects this key during TLS client authentication. Enabling it lets apps you grant access to perform raw RSA operations with this key, not just standard signatures. The private key still cannot be exported.");
+                withInfo(activity,rsaControl,rawRsa,"Allow raw RSA signing",
+                    "Allows an app you grant access to to apply the private RSA operation to an unpadded block. Some Android TLS apps use this to format RSA-PSS themselves. Leave it off unless needed. It does not authorize RSA encryption or decryption.");
                 rsaControl.setVisibility(enrollmentKey.supportsRawRsa?View.VISIBLE:View.GONE);
                 chooseKey.setOnClickListener(v->EnrollmentKeyPicker.show(activity,activity.app.deviceSupport,enrollmentKey,key->{
                     enrollmentKey=key;
@@ -746,6 +738,17 @@ public final class MainActivity extends Activity {
                 authMethod.setSelection(saved==null?0:saved.getInt("use_auth_index",0));authOptions.addView(authMethod);
                 authOptions.setVisibility(recentAuth.isChecked()?View.VISIBLE:View.GONE);
                 recentAuth.setOnCheckedChangeListener((v,checked)->authOptions.setVisibility(checked?View.VISIBLE:View.GONE));
+                Button advanced=new Button(activity);advanced.setAllCaps(false);advanced.setText("Advanced  ▸");
+                keyForm.addView(advanced);
+                advancedOptions=panel(activity,keyForm,0);
+                boolean wasAdvanced=saved!=null&&saved.getBoolean("rsa_advanced");
+                advancedOptions.setVisibility(wasAdvanced?View.VISIBLE:View.GONE);
+                if(wasAdvanced)advanced.setText("Advanced  ▾");
+                advanced.setOnClickListener(v->{
+                    boolean open=advancedOptions.getVisibility()!=View.VISIBLE;
+                    advancedOptions.setVisibility(open?View.VISIBLE:View.GONE);
+                    advanced.setText(open?"Advanced  ▾":"Advanced  ▸");
+                });
                 LinearLayout challengeGroup=new LinearLayout(activity);challengeGroup.setOrientation(LinearLayout.VERTICAL);
                 challenge=activity.input(challengeGroup,"Challenge from your CA",saved==null?"":saved.getString("challenge",""),303);
                 challenge.setHint("Automatic if blank");
