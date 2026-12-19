@@ -124,8 +124,14 @@ tap '+ Add identity'
 wait_for_text 'Certificate workbench'
 wait_for_text 'Self-sign on this device'
 tap 'Self-sign on this device'
-wait_for_text 'Expires after (days)'
+wait_for_text 'Issuer settings'
+wait_for_text 'Serial number (hex)'
+wait_for_text 'Valid from (UTC)'
 tap 'Request from a certificate authority (CSR)'
+ui
+if grep -Fq 'text="Issuer settings"' "$tmp/window.xml"; then
+  echo 'Issuer settings visible in CSR mode' >&2; exit 1
+fi
 tap Next
 wait_for_text 'Enter a main name.'
 tap 'Remove Main name (CN)'

@@ -269,7 +269,7 @@ public final class MainActivity extends Activity {
         SubjectDialog dialog=new SubjectDialog();dialog.setArguments(args);dialog.show(getFragmentManager(),"subject");
     }
     public static final class SubjectDialog extends DialogFragment {
-        private EditText name,challenge,authSeconds,validDays;private TextView preview;
+        private EditText name,challenge,authSeconds,validDays,serialNumber,notBefore;private TextView preview;
         private LinearLayout[] pages;
         private RadioGroup type;
         private ScrollView scroll;
@@ -337,8 +337,25 @@ public final class MainActivity extends Activity {
                 if(repeated(kind))values.merge(key,value,(a,b)->a+", "+b);
                 else values.put(key,value);
             }
-            if(selfSigned()){values.put("ku","digitalSignature");values.put("eku","clientAuth");}
+            if(selfSigned()){
+                values.put("ku","digitalSignature");values.put("eku","clientAuth");
+                String serial=serialNumber.getText().toString().trim(), start=notBefore.getText().toString().trim();
+                try{CsrSubject.serialNumber(serial);}
+                catch(IllegalArgumentException e){if(explain)showIssuerError(serialNumber,e.getMessage());throw e;}
+                try{
+                    java.time.Instant startDate=CsrSubject.notBeforeDate(start);
+                    if(startDate!=null&&startDate.isAfter(java.time.Instant.now()))
+                        throw new IllegalArgumentException("Choose a date on or before today (UTC).");
+                }catch(IllegalArgumentException e){if(explain)showIssuerError(notBefore,e.getMessage());throw e;}
+                values.put("serial",serial);values.put("not_before",start);
+            }
             return new CsrSubject(values);
+        }
+        private void showIssuerError(EditText field,String message){
+            if(step!=0){step=0;showStep();}
+            field.setError(message);field.requestFocus();
+            field.post(()->field.requestRectangleOnScreen(
+                new android.graphics.Rect(0,0,field.getWidth(),field.getHeight()),false));
         }
         private void showFieldError(FieldRow row,String message){
             if(step!=0){step=0;showStep();}
@@ -599,10 +616,15 @@ public final class MainActivity extends Activity {
             RadioButton self=new RadioButton(activity);self.setId(362);self.setText("Self-sign on this device");type.addView(self);
 
             LinearLayout selfOptions=new LinearLayout(activity);selfOptions.setOrientation(LinearLayout.VERTICAL);
-            selfOptions.addView(activity.text("No CA is involved. The issuer is the subject you entered. Configure your server to trust this certificate explicitly.",14,MUTED));
+            addSectionHeading(activity,selfOptions,"Issuer settings");
+            selfOptions.addView(activity.text("This device signs the certificate, so the issuer name is the subject name. Configure your server to trust it explicitly.",14,MUTED));
             int suggested=getArguments().getInt("self_signed_draft_days",0);
             validDays=activity.input(selfOptions,"Expires after (days)",saved==null?Integer.toString(suggested>0?suggested:365):saved.getString("valid_days","365"),363);
             validDays.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            serialNumber=activity.input(selfOptions,"Serial number (hex)",saved==null?getArguments().getString("serial",""):saved.getString("serial",""),364);
+            serialNumber.setHint("Random if blank");
+            notBefore=activity.input(selfOptions,"Valid from (UTC)",saved==null?getArguments().getString("not_before",""):saved.getString("not_before",""),365);
+            notBefore.setHint("YYYY-MM-DD · Now if blank");
             type.setOnCheckedChangeListener((v,i)->{selfOptions.setVisibility(i==362?View.VISIBLE:View.GONE);if(identityRows!=null)updateIssuance(activity);});
             type.check((saved==null?suggested>0:saved.getBoolean("wizard_self"))?362:361);
             selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
@@ -763,7 +785,7 @@ public final class MainActivity extends Activity {
             if(!selfSigned())return 0;
             int days;
             try{days=Integer.parseInt(validDays.getText().toString().trim());}catch(NumberFormatException e){days=0;}
-            if(days<1||days>3650){if(step!=0){step=0;showStep();}validDays.setError("Enter 1 to 3650 days.");validDays.requestFocus();throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
+            if(days<1||days>3650){showIssuerError(validDays,"Enter 1 to 3650 days.");throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
             return days;
         }
         private void showStep(){
@@ -779,7 +801,10 @@ public final class MainActivity extends Activity {
                 updatePreview();
                 preview.append(fresh?"\n\nKey: "+enrollmentKey.label:"\n\nUses this identity’s existing key.");
                 if(selfSigned()){
-                    preview.append("\n\nYour server must trust this self-signed certificate explicitly.");
+                    String serial=serialNumber.getText().toString().trim(),start=notBefore.getText().toString().trim();
+                    preview.append("\n\nSerial: "+(serial.isEmpty()?"Generated automatically":serial)
+                        +"\nValid from: "+(start.isEmpty()?"Now":start+" (UTC)")
+                        +"\nExpires after "+validDays.getText().toString().trim()+" days. Your server must trust this certificate explicitly.");
                     if(getArguments().getBoolean("installed"))preview.append("\nThis replaces the currently installed certificate, not the key.");
                 }else preview.append("\n\nNext: export and send the request to your CA, mark it sent, then import the certificate it issues.");
             }
@@ -837,6 +862,7 @@ public final class MainActivity extends Activity {
         @Override public void onSaveInstanceState(Bundle saved){
             super.onSaveInstanceState(saved);
             saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
+            saved.putString("serial",serialNumber.getText().toString());saved.putString("not_before",notBefore.getText().toString());
             ArrayList<Integer> kinds=new ArrayList<>();ArrayList<String> values=new ArrayList<>();
             for(FieldRow row:fields){kinds.add(row.kind());values.add(row.value().getText().toString());}
             saved.putIntegerArrayList("field_kinds",kinds);saved.putStringArrayList("field_values",values);

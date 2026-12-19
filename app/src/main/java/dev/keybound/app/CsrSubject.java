@@ -6,7 +6,7 @@ import javax.security.auth.x500.X500Principal;
 
 /** Typed subject fields and SAN requests; no distinguished-name string interpolation. */
 public final class CsrSubject {
-    public static final String[] KEYS={"cn","ou","o","c","st","l","dns","email","ku","eku"};
+    public static final String[] KEYS={"cn","ou","o","c","st","l","dns","email","ku","eku","serial","not_before"};
     private final Map<String,String> values;
     public CsrSubject(Map<String,String> input){
         Map<String,String> normalized=new LinkedHashMap<>();
@@ -25,7 +25,25 @@ public final class CsrSubject {
         normalized.put("dns",String.join(", ",dns));normalized.put("email",String.join(", ",email));
         checkUsage(normalized.get("ku"),"digitalSignature","Key usage");
         checkUsage(normalized.get("eku"),"clientAuth","Extended key usage");
+        serialNumber(normalized.get("serial"));
+        notBeforeDate(normalized.get("not_before"));
         values=Collections.unmodifiableMap(normalized);
+    }
+    static java.math.BigInteger serialNumber(String value){
+        if(value.isEmpty())return null;
+        if(value.matches("[0-9A-Fa-f]{1,40}")){
+            java.math.BigInteger number=new java.math.BigInteger(value,16);
+            if(number.signum()>0&&number.bitLength()<=159)return number;
+        }
+        throw new IllegalArgumentException("Serial number must be positive hex and fit in 159 bits.");
+    }
+    static java.time.Instant notBeforeDate(String value){
+        if(value.isEmpty())return null;
+        if(value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")&&!value.startsWith("0000")){
+            try{return java.time.LocalDate.parse(value).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();}
+            catch(java.time.format.DateTimeParseException ignored){}
+        }
+        throw new IllegalArgumentException("Enter a valid Not before date as YYYY-MM-DD (UTC).");
     }
     private static void checkUsage(String value,String allowed,String label){
         if(!value.isEmpty()&&!value.equals("default")&&!value.equals("omit")&&!value.equals(allowed))
