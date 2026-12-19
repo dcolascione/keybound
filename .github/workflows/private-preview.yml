@@ -105,9 +105,6 @@ jobs:
           echo "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0  $dir/platform.zip" | sha256sum --check
           unzip -q "$dir/platform.zip" -d "$sdk/platforms"
           export ANDROID_SDK_ROOT="$sdk"
-          bash scripts/test-session.sh
-          bash scripts/test-pki.sh
-          bash scripts/test-device-support.sh
           bash scripts/build-sdk.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -115,6 +112,56 @@ jobs:
           path: manual-build/keybound-unsigned.apk
           if-no-files-found: error
           retention-days: 1
+
+  host-tests:
+    needs: authorize
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [session, pki, device-support]
+    if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3 (SHA-256 repository support)
+        with:
+          persist-credentials: false
+          ref: refs/heads/keybound-preview
+      - name: Verify selected source commit
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/setup-java@99b8673ff64fbf99d8d325f52d9a5bdedb8483e9 # v4.2.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android API for host tests
+        if: matrix.suite != 'pki'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/keybound-sdk"
+          zip="$RUNNER_TEMP/keybound-platform.zip"
+          mkdir -p "$sdk/platforms"
+          curl -fLsS --retry 2 https://dl.google.com/android/repository/platform-35_r02.zip -o "$zip"
+          echo "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0  $zip" | sha256sum --check
+          unzip -q "$zip" -d "$sdk/platforms"
+          printf 'ANDROID_SDK_ROOT=%s\n' "$sdk" >> "$GITHUB_ENV"
+      - name: Run host test suite
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            session|pki|device-support) bash "scripts/test-$SUITE.sh" ;;
+            *) exit 1 ;;
+          esac
 
   emulator:
     needs: [authorize, build]
@@ -193,7 +240,7 @@ jobs:
           bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk"
 
   sign:
-    needs: [authorize, build, emulator]
+    needs: [authorize, build, emulator, host-tests]
     if: github.repository == 'dcolascione/keybound' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
