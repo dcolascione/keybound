@@ -20,12 +20,13 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.BiFunction;
 
 /** Local crypto probes. These aliases never enter KeyChain or its grants. */
 final class DeviceSupport {
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String PREFIX = "dev.keybound.app.device-support.";
-    private static final int PROBE_VERSION = 5;
+    private static final int PROBE_VERSION = 6;
     private static final long PROBE_TIMEOUT_MS = 20_000;
     private static final long STRONGBOX_PROBE_TIMEOUT_MS = 60_000;
 
@@ -155,10 +156,57 @@ final class DeviceSupport {
         }
     }
 
+    /** Three independent coordinators; each performs its backend's checks serially. */
+    static EnumMap<Backend, List<ProbeResult>> parallelScan(
+            List<Profile> profiles, BiFunction<Profile,Backend,ProbeResult> test,
+            Consumer<String> progress) throws Exception {
+        int total = Math.multiplyExact(profiles.size(), Backend.values().length);
+        progress.accept("0/" + total + " · Starting checks");
+        Object progressLock = new Object();
+        int[] completed = {0};
+        ExecutorService coordinators = Executors.newFixedThreadPool(Backend.values().length, r -> {
+            Thread t = new Thread(r, "keybound-scan");
+            t.setDaemon(true);
+            return t;
+        });
+        EnumMap<Backend, Future<List<ProbeResult>>> futures = new EnumMap<>(Backend.class);
+        try {
+            for (Backend backend : Backend.values()) {
+                futures.put(backend, coordinators.submit(() -> {
+                    List<ProbeResult> cells = new ArrayList<>();
+                    for (Profile profile : profiles) {
+                        cells.add(test.apply(profile, backend));
+                        synchronized (progressLock) {
+                            progress.accept(++completed[0] + "/" + total + " · " + profile.label + " · " + backend.label);
+                        }
+                    }
+                    return cells;
+                }));
+            }
+            EnumMap<Backend, List<ProbeResult>> results = new EnumMap<>(Backend.class);
+            // Await every coordinator before another refresh can start.
+            Exception failure = null;
+            Error fatal = null;
+            for (Backend backend : Backend.values()) {
+                try { results.put(backend, futures.get(backend).get()); }
+                catch (ExecutionException e) {
+                    if (e.getCause() instanceof Error) fatal = (Error) e.getCause();
+                    else failure = e;
+                }
+            }
+            if (fatal != null) throw fatal;
+            if (failure != null) throw failure;
+            return results;
+        } finally {
+            coordinators.shutdownNow();
+        }
+    }
+
     private static final class Runner implements Scanner {
         private final boolean strongBox;
         private final EnumMap<Backend, ProbeLane> lanes = new EnumMap<>(Backend.class);
         private boolean cleaned;
+        private volatile boolean cleanupInProgress;
 
         Runner(Context context) {
             strongBox = context.getPackageManager().hasSystemFeature(
@@ -186,24 +234,7 @@ final class DeviceSupport {
         }
 
         @Override public String run(Consumer<String> progress) throws Exception {
-            JSONArray warnings = new JSONArray();
-            EnumSet<Backend> stalled = EnumSet.noneOf(Backend.class);
-            if (!cleaned) {
-                // Do this at most once per app process, before this process issues any test keys.
-                cleaned = true;
-                progress.accept("Opening Android KeyStore");
-                try {
-                    for (String warning : lanes.get(Backend.TEE).run(this::cleanPriorKeys, PROBE_TIMEOUT_MS)) {
-                        warnings.put(warning);
-                    }
-                } catch (TimeoutException e) {
-                    stalled.add(Backend.TEE);
-                    stalled.add(Backend.STRONGBOX);
-                    warnings.put("Android KeyStore did not respond during test-key cleanup.");
-                } catch (Exception | LinkageError e) {
-                    warnings.put("Could not clean earlier test keys: " + describe(e));
-                }
-            }
+            List<String> warningList = Collections.synchronizedList(new ArrayList<>());
             Provider provider = Security.getProvider(PROVIDER);
             Set<String> advertised = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             if (provider != null) {
@@ -227,39 +258,61 @@ final class DeviceSupport {
             withoutTest.remove("EC");
             withoutTest.remove("Ed25519");
             withoutTest.remove("X25519");
+            if (!cleaned) {
+                // Do this at most once, before any test keys have been issued.
+                cleaned = true;
+                cleanupInProgress = true;
+                progress.accept("0/" + (profiles.size()*Backend.values().length) + " · Opening Android KeyStore");
+                try {
+                    warningList.addAll(lanes.get(Backend.TEE).run(() -> {
+                        try { return cleanPriorKeys(); }
+                        finally { cleanupInProgress = false; }
+                    }, PROBE_TIMEOUT_MS));
+                } catch (TimeoutException e) {
+                    warningList.add("Android KeyStore did not respond during test-key cleanup.");
+                } catch (Exception | LinkageError e) {
+                    warningList.add("Could not clean earlier test keys: " + describe(e));
+                }
+            }
+            // If cleanup is still blocked, skip hardware on this refresh too:
+            // that broad sweep must not delete newly minted test aliases.
+            boolean hardwareBlocked = cleanupInProgress;
+            // Each coordinator accesses only its own array slot.
+            boolean[] backendStalled = new boolean[Backend.values().length];
+            EnumMap<Backend, List<ProbeResult>> columns = parallelScan(profiles, (profile, backend) -> {
+                if (backend == Backend.STRONGBOX && !strongBox)
+                    return new ProbeResult(false, null, "This device does not advertise StrongBox.", "unavailable");
+                if ((hardwareBlocked && backend != Backend.SOFTWARE) || backendStalled[backend.ordinal()])
+                    return new ProbeResult(false, null, "Not run because a previous check timed out. Use Refresh to retry.", "not_run");
+                long timeoutMs = timeoutFor(backend);
+                try {
+                    return lanes.get(backend).run(() ->
+                        probe(backend == Backend.SOFTWARE ? null : openStore(), profile, backend), timeoutMs);
+                } catch (TimeoutException e) {
+                    backendStalled[backend.ordinal()] = true;
+                    warningList.add(backend.label + " did not finish all checks. Use Refresh to retry.");
+                    String detail = e.getMessage() != null ? e.getMessage() :
+                        "Check timed out after " + timeoutMs/1000 + " seconds.";
+                    return new ProbeResult(false, null, detail, "timeout");
+                } catch (Exception | LinkageError e) {
+                    return new ProbeResult(false, null, describe(e));
+                }
+            }, progress);
+            JSONArray warnings = new JSONArray();
+            for (String warning : warningList) warnings.put(warning);
+            if (hardwareBlocked)
+                warnings.put("Hardware checks were skipped while earlier test-key cleanup was still running. Use Refresh to retry.");
             JSONArray results = new JSONArray();
-            int row = 0;
-            for (Profile profile : profiles) {
-                int position = ++row;
+            for (int row = 0; row < profiles.size(); ++row) {
+                Profile profile = profiles.get(row);
                 JSONObject result = new JSONObject()
                     .put("profile", profile.label)
                     .put("operation", profile.kind.name().toLowerCase(Locale.ROOT))
                     .put("algorithm", profile.family())
                     .put("pq_category", profile.pqCategory())
                     .put("key_size_bits", profile.keyBits()==0?JSONObject.NULL:profile.keyBits());
-                for (Backend backend : Backend.values()) {
-                    ProbeResult tested;
-                    if (backend == Backend.STRONGBOX && !strongBox) {
-                        tested = new ProbeResult(false, null, "This device does not advertise StrongBox.", "unavailable");
-                    } else if (stalled.contains(backend)) {
-                        tested = new ProbeResult(false, null, "Not run because a previous check timed out. Use Refresh to retry.", "not_run");
-                    } else {
-                        progress.accept(position + "/" + profiles.size() + " · " + profile.label + " · " + backend.label);
-                        long timeoutMs = timeoutFor(backend);
-                        try {
-                            tested = lanes.get(backend).run(() ->
-                                probe(backend == Backend.SOFTWARE ? null : openStore(), profile, backend),
-                                timeoutMs);
-                        } catch (TimeoutException e) {
-                            stalled.add(backend);
-                            warnings.put(backend.label + " did not finish all checks. Use Refresh to retry.");
-                            tested = new ProbeResult(false, null, "Check timed out after " + timeoutMs/1000 + " seconds.", "timeout");
-                        } catch (Exception | LinkageError e) {
-                            tested = new ProbeResult(false, null, describe(e));
-                        }
-                    }
-                    result.put(backend.name().toLowerCase(Locale.ROOT), tested.json());
-                }
+                for (Backend backend : Backend.values())
+                    result.put(backend.name().toLowerCase(Locale.ROOT), columns.get(backend).get(row).json());
                 results.put(result);
             }
             JSONArray notTested = new JSONArray();

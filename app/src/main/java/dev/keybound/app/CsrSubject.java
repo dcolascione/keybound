@@ -23,8 +23,8 @@ public final class CsrSubject {
         List<String> dns=names(normalized.get("dns"),false),email=names(normalized.get("email"),true);
         if(dns.size()+email.size()>16)throw new IllegalArgumentException("Use at most 16 alternative names.");
         normalized.put("dns",String.join(", ",dns));normalized.put("email",String.join(", ",email));
-        checkUsage(normalized.get("ku"),"digitalSignature","Key usage");
-        checkUsage(normalized.get("eku"),"clientAuth","Extended key usage");
+        normalized.put("ku", normalizeUsage("ku",normalized.get("ku")));
+        normalized.put("eku", normalizeUsage("eku",normalized.get("eku")));
         serialNumber(normalized.get("serial"));
         notBeforeDate(normalized.get("not_before"));
         values=Collections.unmodifiableMap(normalized);
@@ -45,13 +45,55 @@ public final class CsrSubject {
         }
         throw new IllegalArgumentException("Enter a valid Not before date as YYYY-MM-DD (UTC).");
     }
-    private static void checkUsage(String value,String allowed,String label){
-        if(!value.isEmpty()&&!value.equals("default")&&!value.equals("omit")&&!value.equals(allowed))
-            throw new IllegalArgumentException("Unsupported "+label.toLowerCase(Locale.ROOT)+".");
+    static final String[] KU_VALUES={"digitalSignature","nonRepudiation","keyEncipherment","dataEncipherment","keyAgreement","keyCertSign","cRLSign","encipherOnly","decipherOnly"};
+    static final String[] KU_LABELS={"Digital signature","Content commitment (non-repudiation)","Key encipherment","Data encipherment","Key agreement","Certificate signing","CRL signing","Encipher only","Decipher only"};
+    static final String[] EKU_VALUES={"clientAuth","serverAuth","codeSigning","emailProtection","timeStamping","OCSPSigning","anyExtendedKeyUsage"};
+    static final String[] EKU_LABELS={"TLS client authentication","TLS server authentication","Code signing","Email protection","Time stamping","OCSP signing","Any extended key usage"};
+    private static final String[] EKU_OIDS={"2b06010505070302","2b06010505070301","2b06010505070303","2b06010505070304","2b06010505070308","2b06010505070309","551d2500"};
+    static String[] usageValues(String key){return key.equals("ku")?KU_VALUES:EKU_VALUES;}
+    static String[] usageLabels(String key){return key.equals("ku")?KU_LABELS:EKU_LABELS;}
+    static String normalizeUsage(String key,String raw){
+        if(raw.isEmpty()||raw.equals("default")||raw.equals("omit"))return raw;
+        Set<String> selected=new LinkedHashSet<>(Arrays.asList(raw.split(",\\s*",-1)));
+        List<String> allowed=Arrays.asList(usageValues(key));
+        if(!allowed.containsAll(selected))throw new IllegalArgumentException("Unknown "+(key.equals("ku")?"key usage":"extended key usage")+".");
+        if(key.equals("ku")&&(selected.contains("encipherOnly")||selected.contains("decipherOnly"))&&!selected.contains("keyAgreement"))
+            throw new IllegalArgumentException("Encipher only and Decipher only require Key agreement.");
+        List<String> ordered=new ArrayList<>();
+        for(String value:allowed)if(selected.contains(value))ordered.add(value);
+        return String.join(", ",ordered);
     }
-    private boolean requestUsage(String key,String explicit,boolean dedicatedClient,boolean endEntity){
-        String value=get(key);
-        return endEntity||value.equals(explicit)||(dedicatedClient&&!value.equals("omit"));
+    static List<String> selectedUsage(String key,String raw,boolean defaults){
+        if(raw.equals("omit"))return List.of();
+        if(raw.isEmpty()||raw.equals("default"))return defaults?List.of(usageValues(key)[0]):List.of();
+        return Arrays.asList(raw.split(",\\s*"));
+    }
+    static String usageLabel(String key,String raw){
+        List<String> selected=selectedUsage(key,raw,true);
+        if(selected.isEmpty())return "Not included";
+        List<String> labels=new ArrayList<>();
+        for(int i=0;i<usageValues(key).length;i++)if(selected.contains(usageValues(key)[i]))labels.add(usageLabels(key)[i]);
+        return String.join(", ",labels);
+    }
+    private static byte[] usageExtension(String key,List<String> selected){
+        if(selected.isEmpty())return new byte[0];
+        if(key.equals("ku")){
+            int last=0;
+            for(int i=0;i<KU_VALUES.length;i++)if(selected.contains(KU_VALUES[i]))last=i;
+            byte[] bits=new byte[2+last/8];
+            bits[0]=(byte)(7-last%8);
+            for(int i=0;i<KU_VALUES.length;i++)if(selected.contains(KU_VALUES[i]))bits[1+i/8]|=(byte)(0x80 >>> (i%8));
+            return Pki.der(0x30,Pki.join(Pki.hex("0603551d0f0101ff"),Pki.der(0x04,Pki.der(0x03,bits))));
+        }
+        byte[] oids=new byte[0];
+        for(int i=0;i<EKU_VALUES.length;i++)if(selected.contains(EKU_VALUES[i]))oids=Pki.join(oids,Pki.der(0x06,Pki.hex(EKU_OIDS[i])));
+        return Pki.der(0x30,Pki.join(Pki.hex("0603551d25"),Pki.der(0x04,Pki.der(0x30,oids))));
+    }
+    void validateSelfSignedUsage(){
+        List<String> ku=selectedUsage("ku",get("ku"),true),eku=selectedUsage("eku",get("eku"),true);
+        if(!ku.isEmpty()&&!ku.contains("digitalSignature"))throw new IllegalArgumentException("To install a self-signed client identity, include Digital signature or omit Key usage.");
+        if(ku.contains("keyCertSign"))throw new IllegalArgumentException("Keybound creates end-entity certificates; Certificate signing requires a CA certificate.");
+        if(!eku.isEmpty()&&!eku.contains("clientAuth")&&!eku.contains("anyExtendedKeyUsage"))throw new IllegalArgumentException("To install a self-signed client identity, include TLS client authentication, Any extended key usage, or omit Extended key usage.");
     }
     public static CsrSubject commonName(String cn){return new CsrSubject(Collections.singletonMap("cn",cn));}
     public String get(String key){return values.getOrDefault(key,"");}
@@ -61,14 +103,9 @@ public final class CsrSubject {
         String result=new X500Principal(subjectDer()).getName(X500Principal.RFC2253);
         if(!get("dns").isEmpty())result+="\nDNS SAN: "+get("dns");
         if(!get("email").isEmpty())result+="\nEmail SAN: "+get("email");
-        if(!get("ku").isEmpty())result+="\nKey usage: "+usageLabel(get("ku"),"Digital signature");
-        if(!get("eku").isEmpty())result+="\nExtended key usage: "+usageLabel(get("eku"),"TLS client authentication");
+        if(!get("ku").isEmpty())result+="\nKey usage: "+usageLabel("ku",get("ku"));
+        if(!get("eku").isEmpty())result+="\nExtended key usage: "+usageLabel("eku",get("eku"));
         return result;
-    }
-    private static String usageLabel(String value,String explicit){
-        if(value.equals("omit"))return "Leave to CA";
-        if(value.equals("default"))return explicit+" (default)";
-        return explicit;
     }
     private static void validateText(String label,String value,int limit){
         if(value.codePointCount(0,value.length())>limit||value.codePoints().anyMatch(c->Character.isISOControl(c)||(c>=0xd800&&c<=0xdfff)))
@@ -128,10 +165,10 @@ public final class CsrSubject {
         for(String email:names(get("email"),true))names=Pki.join(names,Pki.der(0x81,email.getBytes(StandardCharsets.US_ASCII)));
         byte[] extensions=names.length==0?new byte[0]:Pki.der(0x30,Pki.join(
             Pki.hex("0603551d11"),Pki.der(0x04,Pki.der(0x30,names))));
-        if(requestUsage("ku","digitalSignature",dedicatedClient,endEntity))
-            extensions=Pki.join(extensions,Pki.hex("300e0603551d0f0101ff040403020780"));
-        if(requestUsage("eku","clientAuth",dedicatedClient,endEntity))
-            extensions=Pki.join(extensions,Pki.hex("30130603551d25040c300a06082b06010505070302"));
+        boolean defaults=dedicatedClient||endEntity;
+        if(endEntity)validateSelfSignedUsage();
+        extensions=Pki.join(extensions,usageExtension("ku",selectedUsage("ku",get("ku"),defaults)));
+        extensions=Pki.join(extensions,usageExtension("eku",selectedUsage("eku",get("eku"),defaults)));
         if(endEntity)extensions=Pki.join(Pki.hex("300c0603551d130101ff04023000"),extensions);
         return Pki.der(0x30,extensions);
     }

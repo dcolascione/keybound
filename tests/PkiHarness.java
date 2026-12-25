@@ -61,11 +61,22 @@ public final class PkiHarness {
                 Files.writeString(dir.resolve(fixture.cn()+".csr"),Pki.pem("CERTIFICATE REQUEST",
                     Pki.csr(rsaPair,fixture,fixture!=explicit)));
             }
-            X509Certificate fixed=Pki.certificates(Pki.selfSigned(rsaPair,neither,1,java.time.Instant.now())).get(0);
-            if(!fixed.getKeyUsage()[0]||!List.of("1.3.6.1.5.5.7.3.2").equals(fixed.getExtendedKeyUsage())
-                ||fixed.getBasicConstraints()!=-1)throw new AssertionError("Self-sign must keep client-only defaults");checks++;
-            reject("unsafe Key usage",()->new CsrSubject(Map.of("cn","alice","ku","keyCertSign")));
-            reject("unsafe Extended key usage",()->new CsrSubject(Map.of("cn","alice","eku","serverAuth")));
+            X509Certificate omitted=Pki.certificates(Pki.selfSigned(rsaPair,neither,1,java.time.Instant.now())).get(0);
+            if(omitted.getKeyUsage()!=null||omitted.getExtendedKeyUsage()!=null||omitted.getBasicConstraints()!=-1)
+                throw new AssertionError("Self-sign must respect omission");checks++;
+            CsrSubject multi=new CsrSubject(Map.of("cn","multi","ku","decipherOnly,digitalSignature,keyAgreement,nonRepudiation,keyEncipherment,cRLSign","eku","serverAuth,emailProtection,codeSigning,clientAuth"));
+            Files.writeString(dir.resolve("multi.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(rsaPair,multi,true)));
+            X509Certificate custom=Pki.certificates(Pki.selfSigned(rsaPair,multi,1,java.time.Instant.now())).get(0);
+            boolean[] bits=custom.getKeyUsage();
+            for(int i=0;i<9;i++)if(bits[i]!=List.of(0,1,2,4,6,8).contains(i))throw new AssertionError("Unexpected KU bit "+i);
+            if(!new HashSet<>(custom.getExtendedKeyUsage()).equals(Set.of("1.3.6.1.5.5.7.3.1","1.3.6.1.5.5.7.3.2","1.3.6.1.5.5.7.3.3","1.3.6.1.5.5.7.3.4")))
+                throw new AssertionError("Custom EKUs not preserved");checks++;
+            CsrSubject nonClient=new CsrSubject(Map.of("cn","non-client","ku","keyCertSign, cRLSign","eku","serverAuth"));
+            Files.writeString(dir.resolve("non-client.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(rsaPair,nonClient,true)));
+            reject("non-client self-sign",()->Pki.selfSigned(rsaPair,nonClient,1,java.time.Instant.now()));
+            reject("invalid key usage",()->new CsrSubject(Map.of("cn","alice","ku","unknown")));
+            reject("encipher-only without agreement",()->new CsrSubject(Map.of("cn","alice","ku","encipherOnly")));
+            reject("invalid extended key usage",()->new CsrSubject(Map.of("cn","alice","eku","unknown")));
             KeyPair other=generator.generateKeyPair();
             reject("TLS raw signature public-key mismatch",()->Pki.checkTlsSigning(new KeyPair(other.getPublic(),pair.getPrivate())));
             Files.writeString(dir.resolve("phone.csr"),Pki.pem("CERTIFICATE REQUEST",Pki.csr(pair,"Alice, CN=literal + ☃")));

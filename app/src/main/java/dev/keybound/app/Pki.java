@@ -135,7 +135,7 @@ public final class Pki {
         if(selectedStart.isAfter(now))throw new IllegalArgumentException("Not before cannot be in the future.");
         byte[] name=subject.subjectDer(),algorithm=signatureIdentifier(pair.getPublic());
         byte[] validity=der(0x30,join(certificateTime(selectedStart),certificateTime(now.plusSeconds(days*86400L))));
-        // Critical CA=false, critical digitalSignature, and clientAuth only.
+        // Critical CA=false and the selected client-compatible certificate usages.
         byte[] extensions=subject.extensionsDer(true,true);
         byte[] tbs=der(0x30,join(hex("a003020102"),der(0x02,serial),algorithm,name,validity,name,
             pair.getPublic().getEncoded(),der(0xa3,extensions)));

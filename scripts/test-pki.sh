@@ -13,7 +13,7 @@ openssl req -in "$fixture_dir/rsa.csr" -pubkey -noout | openssl pkey -pubin -out
 cmp "$fixture_dir/rsa-public.der" "$fixture_dir/rsa-verified.der"
 openssl req -in "$fixture_dir/rich.csr" -verify -noout
 python3 tests/verify-csr.py "$fixture_dir"
-for profile in only-eku only-ku neither explicit; do
+for profile in only-eku only-ku neither explicit multi non-client; do
     openssl req -in "$fixture_dir/$profile.csr" -verify -noout -text > "$fixture_dir/$profile.txt"
 done
 grep -q 'TLS Web Client Authentication' "$fixture_dir/only-eku.txt"
@@ -25,6 +25,13 @@ if grep -q 'X509v3 Extended Key Usage:' "$fixture_dir/only-ku.txt"; then exit 1;
 if grep -Eq 'X509v3 (Extended )?Key Usage:' "$fixture_dir/neither.txt"; then exit 1; fi
 grep -q 'Digital Signature' "$fixture_dir/explicit.txt"
 grep -q 'TLS Web Client Authentication' "$fixture_dir/explicit.txt"
+grep -q 'Digital Signature, Non Repudiation, Key Encipherment, Key Agreement, CRL Sign, Decipher Only' "$fixture_dir/multi.txt"
+grep -q 'TLS Web Server Authentication' "$fixture_dir/multi.txt"
+grep -q 'Code Signing' "$fixture_dir/multi.txt"
+grep -q 'E-mail Protection' "$fixture_dir/multi.txt"
+grep -q 'Certificate Sign, CRL Sign' "$fixture_dir/non-client.txt"
+grep -q 'TLS Web Server Authentication' "$fixture_dir/non-client.txt"
+if grep -q 'TLS Web Client Authentication' "$fixture_dir/non-client.txt"; then exit 1; fi
 openssl req -in "$fixture_dir/phone.csr" -verify -noout
 openssl req -in "$fixture_dir/phone.csr" -noout -subject -nameopt RFC2253
 openssl req -in "$fixture_dir/updated-username.csr" -verify -noout

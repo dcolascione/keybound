@@ -139,11 +139,14 @@ public final class MainActivity extends Activity {
     }
     private void showDeviceSupport(){
         deviceSupportView=new DeviceSupportView(this);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device Support").setView(deviceSupportView)
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(deviceSupportView)
             .setPositiveButton("Close",null).setNeutralButton("Refresh",null)
             .setNegativeButton("Export JSON",null).create();
         dialog.setOnDismissListener(d->{deviceSupportDialog=null;deviceSupportView=null;});
         deviceSupportDialog=dialog;dialog.show();
+        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(KeyboundPalette.INK));
+        dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->app.deviceSupport.start(true));
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
             pendingSupportExport=app.deviceSupport.report();
@@ -286,20 +289,19 @@ public final class MainActivity extends Activity {
             "The city or locality associated with this identity.",
             "An additional identity. Enter one DNS hostname here, not a URL or IP address. Use + for another name.",
             "An additional identity. Enter one email address here. Use + for another address.",
-            "Digital signature lets the key prove its identity with a signature. Remove this row to leave Key Usage out of the request. Self-signed Keybound certificates always include it.",
-            "TLS client authentication identifies this certificate as a client credential. Remove this row to leave Extended Key Usage out of the request. Self-signed Keybound certificates always include it."
+            "Choose one or more X.509 key usage flags. Remove the row to omit the extension. These flags describe the certificate; they do not change Android hardware-key permissions.",
+            "Choose one or more certificate purposes. Remove the row to omit the extension. A certificate installed as an Android TLS client identity must permit client authentication when this extension is present."
         };
         private static final int[] IDENTITY_TYPES={0,6,7}, ATTRIBUTE_TYPES={1,2,3,4,5,8,9};
         private record FieldRow(int kind,LinearLayout view,TextView value,Button remove,TextView error){}
         private final List<FieldRow> fields=new ArrayList<>();
-        private final boolean[] csrUsage={true,true};
         private LinearLayout identityRows,attributeRows,identityAdd,attributeAdd;
         private EnrollmentKey enrollmentKey;
         private CheckBox unlocked,recentAuth,rawRsa;private Spinner authMethod;
         private LinearLayout authOptions,advancedOptions;
         private static boolean repeated(int kind){return kind==6||kind==7;}
         private static boolean usage(int kind){return kind>=8;}
-        private static String usageValue(int kind){return kind==8?"digitalSignature":"clientAuth";}
+        private static String fieldValue(FieldRow row){return usage(row.kind())?(String)row.value().getTag():row.value().getText().toString();}
         private FieldRow firstField(int kind){
             for(FieldRow row:fields)if(row.kind()==kind)return row;
             return null;
@@ -315,8 +317,12 @@ public final class MainActivity extends Activity {
             values.put("ku","omit");values.put("eku","omit");
             int names=0;
             for(FieldRow row:fields){
-                int kind=row.kind();String key=CsrSubject.KEYS[kind],value=row.value().getText().toString().trim();
-                if(usage(kind)){values.put(key,usageValue(kind));continue;}
+                int kind=row.kind();String key=CsrSubject.KEYS[kind],value=fieldValue(row).trim();
+                if(usage(kind)){
+                    try{values.put(key,CsrSubject.normalizeUsage(key,value));}
+                    catch(IllegalArgumentException e){if(explain)showFieldError(row,e.getMessage());throw e;}
+                    continue;
+                }
                 try{
                     if(value.isEmpty())throw new IllegalArgumentException(kind==0?"Enter a main name.":"Enter a value or remove this row.");
                     if(kind==0)CsrSubject.commonName(value);
@@ -338,7 +344,6 @@ public final class MainActivity extends Activity {
                 else values.put(key,value);
             }
             if(selfSigned()){
-                values.put("ku","digitalSignature");values.put("eku","clientAuth");
                 String serial=serialNumber.getText().toString().trim(), start=notBefore.getText().toString().trim();
                 try{CsrSubject.serialNumber(serial);}
                 catch(IllegalArgumentException e){if(explain)showIssuerError(serialNumber,e.getMessage());throw e;}
@@ -349,7 +354,16 @@ public final class MainActivity extends Activity {
                 }catch(IllegalArgumentException e){if(explain)showIssuerError(notBefore,e.getMessage());throw e;}
                 values.put("serial",serial);values.put("not_before",start);
             }
-            return new CsrSubject(values);
+            CsrSubject result=new CsrSubject(values);
+            if(selfSigned()){
+                try{result.validateSelfSignedUsage();}
+                catch(IllegalArgumentException e){
+                    FieldRow usageRow=firstField(e.getMessage().contains("Extended")?9:8);
+                    if(explain&&usageRow!=null)showFieldError(usageRow,e.getMessage());
+                    throw e;
+                }
+            }
+            return result;
         }
         private void showIssuerError(EditText field,String message){
             if(step!=0){step=0;showStep();}
@@ -394,19 +408,33 @@ public final class MainActivity extends Activity {
             if(identityAdd!=null)identityAdd.setVisibility(View.VISIBLE);
             if(attributeAdd!=null)attributeAdd.setVisibility(
                 Arrays.stream(ATTRIBUTE_TYPES).anyMatch(i->firstField(i)==null)?View.VISIBLE:View.GONE);
-            for(FieldRow row:fields)if(usage(row.kind())){
-                row.remove().setEnabled(!selfSigned());
-                row.remove().setAlpha(selfSigned()?.35f:1f);
-            }
         }
-        private void updateIssuance(MainActivity activity){
-            for(int kind:new int[]{8,9}){
+        private void updateIssuance(MainActivity activity){updateAddButtons();updatePreview();}
+        private static void setUsageButton(Button button,String key,String raw){
+            button.setTag(raw);
+            button.setText(CsrSubject.usageLabel(key,raw)+"  ▾");
+        }
+        private void chooseUsage(MainActivity activity,Button button,int kind){
+            String key=CsrSubject.KEYS[kind];
+            String[] options=CsrSubject.usageValues(key),labels=CsrSubject.usageLabels(key);
+            List<String> current=CsrSubject.selectedUsage(key,(String)button.getTag(),true);
+            boolean[] checked=new boolean[options.length];
+            for(int i=0;i<options.length;i++)checked[i]=current.contains(options[i]);
+            AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(FIELD_TYPES[kind])
+                .setMultiChoiceItems(labels,checked,(d,i,on)->checked[i]=on)
+                .setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                List<String> selected=new ArrayList<>();
+                for(int i=0;i<options.length;i++)if(checked[i])selected.add(options[i]);
+                String raw=selected.isEmpty()?"omit":String.join(", ",selected);
+                try{CsrSubject.normalizeUsage(key,raw);}
+                catch(IllegalArgumentException e){new AlertDialog.Builder(activity).setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
+                setUsageButton(button,key,raw);
                 FieldRow row=firstField(kind);
-                boolean show=selfSigned()||csrUsage[kind-8];
-                if(show&&row==null)addField(activity,kind,"");
-                else if(!show&&row!=null){fields.remove(row);attributeRows.removeView(row.view());}
-            }
-            updateAddButtons();updatePreview();
+                if(row!=null)row.error().setVisibility(View.GONE);
+                updatePreview();dialog.dismiss();
+            }));
+            dialog.show();
         }
         private FieldRow addField(MainActivity activity,int kind,String value){
             LinearLayout parent=Arrays.stream(IDENTITY_TYPES).anyMatch(i->i==kind)?identityRows:attributeRows;
@@ -423,8 +451,13 @@ public final class MainActivity extends Activity {
             final TextView field;
             if(usage(kind)){
                 group.addView(activity.text(label,14,MUTED));
-                field=activity.text(kind==8?"Digital signature":"TLS client authentication",16,TEXT);
-                group.addView(field);
+                Button pick=new Button(activity);workbenchKey(activity,pick,"",KeyStyle.PICK);
+                pick.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);pick.setMinHeight(activity.dp(48));
+                pick.setContentDescription("Choose "+label);
+                String key=CsrSubject.KEYS[kind];
+                setUsageButton(pick,key,value.isEmpty()||value.equals("default")?CsrSubject.usageValues(key)[0]:value);
+                pick.setOnClickListener(v->chooseUsage(activity,pick,kind));
+                group.addView(pick,new LinearLayout.LayoutParams(-1,-2));field=pick;
             }else{
                 EditText input=activity.input(group,label,value,View.generateViewId());
                 input.setSaveEnabled(false);input.setHint(FIELD_HINTS[kind]);input.setContentDescription(label);
@@ -448,7 +481,7 @@ public final class MainActivity extends Activity {
             // New rows appear above their section's + button.
             View add=parent==identityRows?identityAdd:attributeAdd;
             if(add!=null){parent.removeView(add);parent.addView(add,new LinearLayout.LayoutParams(-1,-2));}
-            remove.setOnClickListener(v->{closeChoices();if(usage(kind))csrUsage[kind-8]=false;fields.remove(row);parent.removeView(line);updateAddButtons();});
+            remove.setOnClickListener(v->{closeChoices();fields.remove(row);parent.removeView(line);updateAddButtons();});
             updateAddButtons();
             return row;
         }
@@ -509,9 +542,9 @@ public final class MainActivity extends Activity {
                 for(int kind:kinds){
                     if(repeated(kind)||firstField(kind)==null)
                         choices.add(new FieldChoice(FIELD_TYPES[kind],()->{
-                            if(usage(kind))csrUsage[kind-8]=true;
                             FieldRow row=addField(activity,kind,"");
                             if(!usage(kind))row.value().requestFocus();
+                            else row.value().performClick();
                             row.view().post(()->row.view().requestRectangleOnScreen(
                                 new android.graphics.Rect(0,0,row.view().getWidth(),row.view().getHeight()),false));
                         }));
@@ -682,9 +715,6 @@ public final class MainActivity extends Activity {
             attributeRows=rail(activity,record);
             identityAdd=addRow(activity,identityRows,"Add a name or identity",IDENTITY_TYPES);
             attributeAdd=addRow(activity,attributeRows,"Add a certificate attribute",ATTRIBUTE_TYPES);
-            for(int kind:new int[]{8,9})csrUsage[kind-8]=saved==null
-                ?!getArguments().getString(CsrSubject.KEYS[kind],"").equals("omit")
-                :saved.getBoolean("csr_usage_"+kind,true);
             ArrayList<Integer> savedKinds=saved==null?null:saved.getIntegerArrayList("field_kinds");
             ArrayList<String> savedValues=saved==null?null:saved.getStringArrayList("field_values");
             if(savedKinds!=null&&savedValues!=null){
@@ -695,7 +725,7 @@ public final class MainActivity extends Activity {
                     if(repeated(kind)){
                         if(!value.isEmpty())for(String item:value.split(",\\s*"))addField(activity,kind,item);
                     }else if(usage(kind)){
-                        if(!value.equals("omit"))addField(activity,kind,"");
+                        if(!value.equals("omit"))addField(activity,kind,value);
                     }else if(kind==0||!value.isEmpty())addField(activity,kind,value);
                 }
             }
@@ -864,9 +894,8 @@ public final class MainActivity extends Activity {
             saved.putInt("wizard_step",step);saved.putBoolean("wizard_self",selfSigned());saved.putString("valid_days",validDays.getText().toString());
             saved.putString("serial",serialNumber.getText().toString());saved.putString("not_before",notBefore.getText().toString());
             ArrayList<Integer> kinds=new ArrayList<>();ArrayList<String> values=new ArrayList<>();
-            for(FieldRow row:fields){kinds.add(row.kind());values.add(row.value().getText().toString());}
+            for(FieldRow row:fields){kinds.add(row.kind());values.add(fieldValue(row));}
             saved.putIntegerArrayList("field_kinds",kinds);saved.putStringArrayList("field_values",values);
-            for(int kind:new int[]{8,9})saved.putBoolean("csr_usage_"+kind,csrUsage[kind-8]);
             if(name!=null){saved.putString("name",name.getText().toString());saved.putString("challenge",challenge.getText().toString());saved.putString("enrollment_key",enrollmentKey.id);
                 saved.putBoolean("rsa_raw_compat",rawRsa.isChecked());saved.putBoolean("rsa_advanced",advancedOptions.getVisibility()==View.VISIBLE);saved.putBoolean("use_unlocked",unlocked.isChecked());saved.putBoolean("use_recent_auth",recentAuth.isChecked());
                 saved.putString("use_auth_seconds",authSeconds.getText().toString());saved.putInt("use_auth_index",authMethod.getSelectedItemPosition());}

@@ -44,6 +44,31 @@ public final class DeviceSupportHarness {
         }
         require(recovered, "Refresh could not retry an unblocked provider");
 
+        var sample = DeviceSupport.profiles(java.util.Set.of()).subList(0, 3);
+        var overlap = new java.util.concurrent.CyclicBarrier(DeviceSupport.Backend.values().length);
+        var active = new java.util.concurrent.atomic.AtomicIntegerArray(DeviceSupport.Backend.values().length);
+        var events = new java.util.ArrayList<String>();
+        var columns = DeviceSupport.parallelScan(sample, (profile, backend) -> {
+            require(active.incrementAndGet(backend.ordinal()) == 1, "Overlapping probes within a backend");
+            try {
+                if (profile == sample.get(0)) overlap.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                // An unavailable cell must count toward completed progress too.
+                return new DeviceSupport.ProbeResult(false, backend.label, profile.label, "unavailable");
+            } catch (Exception e) {
+                throw new AssertionError("Backend checks did not overlap", e);
+            } finally { active.decrementAndGet(backend.ordinal()); }
+        }, events::add);
+        int total = sample.size() * DeviceSupport.Backend.values().length;
+        require(events.size() == total + 1, "Missing overall progress event");
+        for (int i = 0; i <= total; ++i)
+            require(events.get(i).startsWith(i + "/" + total + " · "), "Progress out of order: " + events);
+        for (var backend : DeviceSupport.Backend.values()) {
+            require(columns.get(backend).size() == sample.size(), "Missing backend results");
+            for (int i = 0; i < sample.size(); ++i)
+                require(columns.get(backend).get(i).detail.equals(sample.get(i).label) &&
+                    columns.get(backend).get(i).backing.equals(backend.label), "Mixed up parallel result rows");
+        }
+
         SharedPreferences cache = new SharedPreferences();
         String fingerprint = DeviceSupport.fingerprint("android-1", 15, 100);
         ArrayDeque<Runnable> worker = new ArrayDeque<>(), main = new ArrayDeque<>();
@@ -106,6 +131,6 @@ public final class DeviceSupportHarness {
             var tested = DeviceSupport.probe(null, profile, DeviceSupport.Backend.SOFTWARE);
             require(tested.passed && "Software".equals(tested.backing), label + ": " + tested.detail);
         }
-        System.out.println("Passed device support cache, refresh, update and error tests, plus nine software crypto profiles.");
+        System.out.println("Passed parallel scan, progress, device support cache, refresh, update and error tests, plus nine software crypto profiles.");
     }
 }

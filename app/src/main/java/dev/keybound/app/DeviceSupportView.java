@@ -13,6 +13,9 @@ import android.widget.LinearLayout;
 import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import android.widget.ScrollView;
+import android.widget.ProgressBar;
+import android.util.TypedValue;
+import android.text.TextUtils;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
@@ -25,6 +28,7 @@ final class DeviceSupportView extends LinearLayout {
     private static final int INK=KeyboundPalette.TEXT, MUTED=KeyboundPalette.MUTED, CARD=KeyboundPalette.PANEL,
         ALTERNATE=KeyboundPalette.ALTERNATE, LINE=KeyboundPalette.SEAM, PASS=0xffbdd9a7, FAIL=0xffffbab0;
     private final TextView status;
+    private final ProgressBar scanProgress;
     private final TextView filter;
     private final TextView matchCount;
     private final String[] selected=new String[4];
@@ -38,11 +42,30 @@ final class DeviceSupportView extends LinearLayout {
     DeviceSupportView(Context context){
         super(context);
         setOrientation(VERTICAL);
-        setPadding(dp(16),dp(4),dp(16),dp(4));
+        setPadding(dp(10),dp(8),dp(10),dp(4));
+        setBackgroundColor(KeyboundPalette.INK);
+        TextView title=text("Device Support",24,KeyboundPalette.BRASS);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(Typeface.create("serif",Typeface.BOLD));
+        title.setPadding(dp(8),dp(8),dp(8),dp(8));
+        title.setBackground(panel(KeyboundPalette.OXBLOOD,KeyboundPalette.SEAM));
+        addView(title,new LayoutParams(-1,-2));
+        View glass=new View(context){
+            private final android.graphics.Paint paint=new android.graphics.Paint();
+            @Override protected void onDraw(android.graphics.Canvas canvas){
+                int[] colors={0xff744157,0xffd6943e,0xff874535,0xffa15d67,0xff593447};
+                int width=dp(16);
+                for(int x=0,i=0;x<getWidth();x+=width,i++){
+                    paint.setColor(colors[i%colors.length]);
+                    canvas.drawRect(x,0,Math.min(x+width-dp(1),getWidth()),getHeight(),paint);
+                }
+            }
+        };
+        addView(glass,new LayoutParams(-1,dp(4)));
         LinearLayout intro=new LinearLayout(context);
         intro.setGravity(Gravity.CENTER_VERTICAL);
         status=text("",13,MUTED);
-        status.setPadding(dp(2),0,dp(2),dp(10));
+        status.setPadding(dp(4),dp(5),dp(4),dp(5));
         intro.addView(status,new LayoutParams(0,-2,1));
         TextView info=text("ⓘ",22,INK);
         info.setGravity(Gravity.CENTER);
@@ -56,30 +79,45 @@ final class DeviceSupportView extends LinearLayout {
                 +"Software: A regular cryptographic provider, without an isolated key store.")
             .setPositiveButton("OK",null).show());
         addView(intro);
+        scanProgress=new ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal);
+        scanProgress.setProgressTintList(ColorStateList.valueOf(KeyboundPalette.BRASS));
+        scanProgress.setProgressBackgroundTintList(ColorStateList.valueOf(KeyboundPalette.SEAM));
+        scanProgress.setIndeterminateTintList(ColorStateList.valueOf(KeyboundPalette.BRASS));
+        scanProgress.setVisibility(View.GONE);
+        scanProgress.setContentDescription("Device scan progress");
+        addView(scanProgress,new LayoutParams(-1,dp(9)));
         LinearLayout filterBar=new LinearLayout(context);
         filterBar.setGravity(Gravity.CENTER_VERTICAL);
         filter=text("Filters",14,INK);
         filter.setTypeface(null,Typeface.BOLD);
-        filter.setPadding(dp(8),0,dp(8),0);
+        filter.setPadding(dp(12),0,dp(12),0);
         filter.setMinHeight(dp(48));
         filter.setGravity(Gravity.CENTER_VERTICAL);
-        filter.setBackground(ripple());
+        filter.setBackground(panel(KeyboundPalette.OXBLOOD,LINE));
         filter.setFocusable(true);
         filter.setOnClickListener(v->showFilters());
+        filterBar.setPadding(dp(2),dp(4),dp(2),dp(4));
         filterBar.addView(filter);
         matchCount=text("",12,MUTED);
         matchCount.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         filterBar.addView(matchCount,new LayoutParams(0,-2,1));
         addView(filterBar);
         updateFilterCount(0);
+        LinearLayout legend=new LinearLayout(context);
+        legend.setOrientation(VERTICAL);
+        legend.setPadding(dp(2),dp(2),dp(2),dp(6));
+        legend(legend,new String[]{"✓ Pass","× Fail","! Timed out"},new int[]{PASS,FAIL,0xffefc886});
+        legend(legend,new String[]{"— Unavailable","· Not run"},new int[]{MUTED,MUTED});
+        addView(legend);
         ScrollView scroll=new ScrollView(context);
         addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         table=new TableLayout(context);
         table.setColumnStretchable(0,true);
         table.setColumnShrinkable(0,true);
-        scroll.addView(table);
+        scroll.setFillViewport(true);
+        scroll.addView(table,new ScrollView.LayoutParams(-1,-2));
         TextView footer=text("Tap a heading to sort or a profile for details.",12,MUTED);
-        footer.setPadding(dp(2),dp(8),dp(2),0);
+        footer.setPadding(dp(2),dp(5),dp(2),dp(3));
         addView(footer);
     }
 
@@ -105,7 +143,24 @@ final class DeviceSupportView extends LinearLayout {
         }
         String caption=running?(date.isEmpty()?"Testing this device…":"Refreshing… Showing results from "+date)
             :date.isEmpty()?"No tests have finished yet.":"Tested "+date;
-        if(running&&progress!=null)caption+="\n"+progress;
+        scanProgress.setVisibility(running?View.VISIBLE:View.GONE);
+        if(running){
+            java.util.regex.Matcher count=java.util.regex.Pattern.compile("^([0-9]+)/([0-9]+)\\s*·\\s*(.*)$")
+                .matcher(progress==null?"":progress);
+            if(count.matches()){
+                int done=Integer.parseInt(count.group(1)), total=Integer.parseInt(count.group(2));
+                scanProgress.setIndeterminate(false);
+                scanProgress.setMax(Math.max(1,total));
+                scanProgress.setProgress(Math.min(done,total));
+                scanProgress.setContentDescription("Device scan progress: "+done+" of "+total+" checks complete");
+                caption+="\n"+done+" of "+total+" checks complete";
+                if(!count.group(3).isEmpty())caption+=" · "+count.group(3);
+            }else{
+                scanProgress.setIndeterminate(true);
+                scanProgress.setContentDescription("Preparing device scan");
+                if(progress!=null)caption+="\n"+progress;
+            }
+        }
         if(warnings>0)caption+="\nSome checks reported warnings. See exported JSON.";
         if(error!=null)caption+="\n"+error;
         status.setText(caption);
@@ -153,13 +208,18 @@ final class DeviceSupportView extends LinearLayout {
     private void renderTable(){
         table.removeAllViews();
         TableRow heading=new TableRow(getContext());
-        heading.setBackgroundColor(LINE);
+        heading.setBackgroundColor(KeyboundPalette.OXBLOOD);
         String[] labels={"Profile","TEE","StrongBox","Software"};
         for(int i=0;i<labels.length;i++){
             final int column=i;
             String suffix=sort==i?(descending?" ↓":" ↑"):"";
-            TextView cell=text(labels[i]+suffix, i==0?14:12, INK);
-            cell.setTypeface(null,Typeface.BOLD);
+            TextView cell=text(labels[i]+suffix, i==0?14:12, KeyboundPalette.BRASS);
+            if(i!=0){
+                cell.setMaxLines(1);
+                cell.setHorizontallyScrolling(false);
+                cell.setAutoSizeTextTypeUniformWithConfiguration(8,13,1,TypedValue.COMPLEX_UNIT_SP);
+            }
+            cell.setTypeface(Typeface.create(i==0?"serif":"sans-serif-condensed",Typeface.BOLD));
             cell.setContentDescription("Sort by "+labels[i]+(sort==i?(descending?", descending":", ascending"):""));
             cell.setBackground(ripple());
             cell.setFocusable(true);
@@ -199,6 +259,7 @@ final class DeviceSupportView extends LinearLayout {
             row.setBackgroundColor(idx++%2==0?CARD:ALTERNATE);
             TextView details=text(item.profile+" ›",13,INK);details.setBackground(ripple());details.setFocusable(true);
             details.setContentDescription("Show test results for "+item.profile);
+            details.setMaxLines(2);details.setEllipsize(TextUtils.TruncateAt.END);
             details.setOnClickListener(v->showDetails(item));addCell(row,details,0);
             addCell(row, resultCell(item.profile,"TEE",item.tee),1);
             addCell(row, resultCell(item.profile,"StrongBox",item.strongbox),2);
@@ -214,15 +275,43 @@ final class DeviceSupportView extends LinearLayout {
     }
     private TextView resultCell(String profile,String backend,Result result){
         String label=result.label();
-        TextView cell=text(label,13,result.passed?PASS:result.outcome.equals("fail")?FAIL:MUTED);
+        String mark=switch(result.outcome){
+            case "pass" -> "✓";
+            case "timeout" -> "!";
+            case "unavailable" -> "—";
+            case "not_run" -> "·";
+            default -> "×";
+        };
+        TextView cell=text(mark,20,result.passed?PASS:result.outcome.equals("fail")?FAIL:
+            result.outcome.equals("timeout")?0xffefc886:MUTED);
+        cell.setTypeface(null,Typeface.BOLD);
+        cell.setBackground(ripple());cell.setFocusable(true);
+        cell.setOnClickListener(v->{
+            for(Row row:rows)if(row.profile.equals(profile)){showDetails(row);break;}
+        });
         cell.setContentDescription(profile+", "+backend+": "+label);
         return cell;
     }
     private void addCell(TableRow row,TextView cell,int column){
         cell.setGravity(column==0?Gravity.CENTER_VERTICAL:Gravity.CENTER);
-        cell.setPadding(dp(column==0?10:2),dp(5),dp(column==0?10:2),dp(5));
-        cell.setMinHeight(dp(48));
-        row.addView(cell,new TableRow.LayoutParams(column==0?-2:dp(65),-2));
+        cell.setPadding(dp(column==0?8:1),dp(4),dp(column==0?5:1),dp(4));
+        cell.setMinHeight(dp(42));
+        row.addView(cell,new TableRow.LayoutParams(column==0?-2:dp(column==1?53:72),-2));
+    }
+    private void legend(LinearLayout row,String[] labels,int[] colors){
+        LinearLayout line=new LinearLayout(getContext());
+        for(int i=0;i<labels.length;i++){
+            TextView item=text(labels[i],12,colors[i]);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(0,dp(2),0,dp(2));
+            line.addView(item,new LayoutParams(0,-2,1));
+        }
+        row.addView(line,new LayoutParams(-1,-2));
+    }
+    private GradientDrawable panel(int fill,int stroke){
+        GradientDrawable drawable=new GradientDrawable();
+        drawable.setColor(fill);drawable.setCornerRadius(dp(5));drawable.setStroke(dp(1),stroke);
+        return drawable;
     }
     private TextView text(String value,int size,int color){
         TextView view=new TextView(getContext());

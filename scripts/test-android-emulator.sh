@@ -106,6 +106,10 @@ open_menu_item 'Device Support'
 wait_for_results
 grep -q 'content-desc="Sort by Profile' "$tmp/window.xml"
 grep -q 'content-desc="Sort by Software' "$tmp/window.xml"
+grep -q 'content-desc="Sort by StrongBox' "$tmp/window.xml"
+grep -qF '✓ Pass' "$tmp/window.xml"
+grep -qF '× Fail' "$tmp/window.xml"
+grep -qF '· Not run' "$tmp/window.xml"
 tap Filters
 wait_for_text 'Filter device support'
 tap Cancel
@@ -166,11 +170,25 @@ hide_ime
 tap 'Remove DNS name'
 wait_for_text 'text="second.example.com"'
 tap 'Remove DNS name'
+# Certificate usage values must be editable independently, and persisted into Review.
+if ! ui || ! grep -q 'content-desc="Choose Key usage"' "$tmp/window.xml"; then
+  read -r width height < <("${a[@]}" shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | tr x ' ')
+  "${a[@]}" shell input swipe "$((width/2))" "$((height*3/4))" "$((width/2))" "$((height/3))" 350
+fi
+tap 'Choose Key usage'
+wait_for_text 'Key encipherment'
+tap 'Key encipherment'
+tap Apply
+tap 'Choose Extended key usage'
+wait_for_text 'TLS server authentication'
+tap 'TLS server authentication'
+tap Apply
 tap Next
 wait_for_text '2 of 3 · Hardware key'
 tap Next
 wait_for_text '3 of 3 · Review'
-wait_for_text 'Digital signature'
+wait_for_text 'Digital signature, Key encipherment'
+wait_for_text 'TLS client authentication, TLS server authentication'
 if grep -q 'View certificate structure' "$tmp/window.xml"; then
   echo 'Unexpected duplicate tree in Review' >&2; exit 1
 fi
