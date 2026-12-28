@@ -135,7 +135,7 @@ final class GothicDecor {
                 button.setAllCaps(false);
                 button.setBackground(new InsetDrawable(key(context,KeyboundPalette.OXBLOOD,true),dp(context,2)));
                 button.setPadding(dp(context,10),button.getPaddingTop(),dp(context,10),button.getPaddingBottom());
-                button.setTextColor(context.getColorStateList(R.color.keybound_button_text));
+                button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffae9788,KeyboundPalette.BRASS}));
             }
         }
     }
