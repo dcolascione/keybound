@@ -118,6 +118,11 @@ open_menu_item(){
 }
 wait_for_text 'Hardware-bound client identities'
 screenshot home
+if [[ "$("${a[@]}" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
+  "${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass.log"
+  grep -Fq 'AGSL lighting rendered on accelerated Canvas' "$tmp/glass.log" || { cat "$tmp/glass.log"; exit 1; }
+  if grep -Fq 'AGSL unavailable' "$tmp/glass.log"; then cat "$tmp/glass.log"; exit 1; fi
+fi
 open_menu_item 'Device Support'
 wait_for_results
 grep -q 'content-desc="Sort by Profile' "$tmp/window.xml"
@@ -237,3 +242,6 @@ if grep -q 'View certificate structure' "$tmp/window.xml"; then
 fi
 tap Cancel
 echo 'Passed Android UI: issuance choice, CN recovery, repeatable names, and client usage review.'
+"${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass.log"
+if grep -Fq 'AGSL unavailable' "$tmp/glass.log"; then cat "$tmp/glass.log"; exit 1; fi
+echo 'Passed accelerated stained-glass shader checks.'

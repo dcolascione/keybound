@@ -1,6 +1,10 @@
 package dev.keybound.app;
 
 import android.app.AlertDialog;
+import android.animation.ValueAnimator;
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.Log;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.*;
@@ -93,14 +97,130 @@ final class GothicDecor {
         }
         p.setShader(null);p.setStyle(Paint.Style.FILL);
     }
+    /** Android's accelerated Canvas evaluates AGSL as a fragment shader, without
+     * adding a separate GL surface (which would complicate scrolling and IME).
+     * The artwork is cached; only lighting uniforms change per frame. */
+    @android.annotation.TargetApi(33)
+    private static final class GlassShader {
+        private static final String SOURCE = """
+            uniform shader glass;
+            uniform float2 size;
+            uniform float3 tint;
+            uniform float strength;
+            uniform float phase;
+
+            half4 main(float2 p) {
+                float2 uv = p / size;
+                // Smoothly varying surface normals of imperfect, hand-blown glass.
+                float2 n = float2(
+                    sin(p.x * .055 + sin(p.y * .027) * 1.4)
+                        + .42 * sin(p.x * .22 + p.y * .09),
+                    cos(p.y * .041 + sin(p.x * .031) * 1.2)
+                        + .42 * cos(p.y * .19 - p.x * .12));
+                n *= .66;
+                float2 lightUV = float2(.47 + .21 * sin(phase * 2.8 - .8),
+                                         .28 + .12 * cos(phase * 2.8));
+                float2 delta = (uv - lightUV) * float2(size.x / size.y, 1.0);
+                float dist = length(delta);
+                // Small displacement of the cached leaded-glass artwork.
+                float2 bend = n * (1.6 + 1.2 * strength);
+                half3 pane = glass.eval(p + bend).rgb;
+                half3 original = glass.eval(p).rgb;
+                // The dark leadwork remains legible; refraction is strongest in panes.
+                float transmissive = smoothstep(.095, .24, float(max(original.r, max(original.g, original.b))));
+                float falloff = exp(-dist * dist * 15.0);
+                float3 normal = normalize(float3(n * .33, 1.0));
+                float3 ray = normalize(float3(-delta * 2.8, .42));
+                float facing = max(0.0, dot(normal, ray));
+                float highlight = pow(facing, 18.0) * falloff;
+                // Curved caustic streaks and broad, tinted spill from the window.
+                float ripple = sin(p.x * .061 + p.y * .021 + n.y * 1.45 + phase * 2.0);
+                float caustic = pow(max(0.0, ripple), 8.0) * falloff;
+                float shafts = pow(max(0.0, cos((uv.x - .46) * 17.0 + uv.y * 2.7)), 12.0);
+                float ambient = .018 + .032 * strength;
+                float3 color = mix(float3(original), float3(pane), transmissive * .85);
+                color *= .92 + strength * (.42 * falloff + .16 * facing);
+                color += tint * (ambient + strength * (.075 * falloff + .042 * shafts * falloff));
+                color += tint * transmissive * strength * (.22 * highlight + .085 * caustic);
+                // Edge vignette leaves text controls unobscured.
+                float vignette = clamp(1.08 - .28 * length((uv - .5) * 1.8), .70, 1.0);
+                return half4(half3(clamp(color * vignette, 0.0, .56)), 1.0);
+            }
+            """;
+        private final RuntimeShader shader=new RuntimeShader(SOURCE);
+        private Bitmap texture;
+        private BitmapShader input;
+        private final Paint texturePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean reported;
+        void draw(Canvas c,Paint p,float w,float h,Light light,float phase) {
+            int width=Math.max(1,(int)Math.ceil(w)),height=Math.max(1,(int)Math.ceil(h));
+            if(texture==null||texture.getWidth()!=width||texture.getHeight()!=height){
+                // At most one dp-resolution cache per drawable; no explicit recycle
+                // while an asynchronous RenderThread may still reference the image.
+                texture=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+                window(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
+                input=new BitmapShader(texture,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                input.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+                shader.setInputShader("glass",input);
+            }
+            shader.setFloatUniform("size",w,h);
+            shader.setFloatUniform("tint",Color.red(light.hue)/255f,Color.green(light.hue)/255f,Color.blue(light.hue)/255f);
+            shader.setFloatUniform("strength",light.strength);
+            shader.setFloatUniform("phase",phase);
+            p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);p.setShader(shader);
+            try{c.drawRect(0,0,w,h,p);}finally{p.setShader(null);}
+            if(!reported){reported=true;Log.i("KeyboundGlass","AGSL lighting rendered on accelerated Canvas");}
+        }
+    }
+    private static final class Lighting {
+        private static final long DURATION_MS=2600, FRAME_MS=50;
+        private Light from=Light.AMBIENT, target=Light.AMBIENT;
+        private long changed=0;
+        private GlassShader effect;
+        private boolean failed;
+        private final Runnable frame;
+        Lighting(Drawable owner){frame=owner::invalidateSelf;}
+        private float progress(long now){return Math.min(1f,Math.max(0f,(now-changed)/(float)DURATION_MS));}
+        private Light current(float t){
+            float eased=t*t*(3-2*t);
+            return new Light(mix(from.hue,target.hue,eased),from.strength+(target.strength-from.strength)*eased);
+        }
+        void illuminate(Drawable owner,Light value){
+            if(!target.equals(value)){
+                from=current(progress(SystemClock.uptimeMillis()));target=value;changed=SystemClock.uptimeMillis();
+                owner.invalidateSelf();
+            }
+        }
+        void draw(Drawable owner,Canvas c,Paint p,float w,float h){
+            if(w<10||h<10)return;
+            long now=SystemClock.uptimeMillis();
+            if(changed==0)changed=now;
+            float t=ValueAnimator.areAnimatorsEnabled()?progress(now):1f;
+            Light light=current(t);
+            if(Build.VERSION.SDK_INT>=33&&c.isHardwareAccelerated()&&!failed){
+                try{
+                    if(effect==null)effect=new GlassShader();
+                    effect.draw(c,p,w,h,light,t);
+                    owner.unscheduleSelf(frame);
+                    if(t<1&&owner.isVisible())owner.scheduleSelf(frame,now+FRAME_MS);
+                    return;
+                }catch(RuntimeException e){
+                    // Older or incompatible rendering paths keep the existing static glass.
+                    failed=true;Log.w("KeyboundGlass","AGSL unavailable; using Canvas glass",e);
+                }
+            }
+            window(c,p,w,h,target);
+        }
+        Light target(){return target;}
+    }
     static final class Backdrop extends Drawable {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float unit;
-        private Light light=Light.AMBIENT;
+        private final Lighting lighting=new Lighting(this);
         Backdrop(Context c){unit=c.getResources().getDisplayMetrics().density;}
-        void illuminate(Light value){if(!light.equals(value)){light=value;invalidateSelf();}}
+        void illuminate(Light value){lighting.illuminate(this,value);}
         @Override public void draw(Canvas canvas){Rect b=getBounds();canvas.save();canvas.translate(b.left,b.top);canvas.scale(unit,unit);
-            window(canvas,paint,b.width()/unit,b.height()/unit,light);canvas.restore();}
+            lighting.draw(this,canvas,paint,b.width()/unit,b.height()/unit);canvas.restore();}
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
         @Override public int getOpacity(){return PixelFormat.OPAQUE;}
@@ -119,15 +239,16 @@ final class GothicDecor {
         private final float u;
         private final int fill;
         private final boolean bright,glassBorder;
-        private Light light=Light.AMBIENT;
-        void illuminate(Light value){if(!light.equals(value)){light=value;invalidateSelf();}}
+        private final Lighting lighting=new Lighting(this);
+        void illuminate(Light value){lighting.illuminate(this,value);}
         Frame(Context c,int fill,boolean bright,boolean glassBorder){u=c.getResources().getDisplayMetrics().density;this.fill=fill;this.bright=bright;this.glassBorder=glassBorder;}
         @Override public void draw(Canvas c){
             Rect b=getBounds();float w=b.width()/u,h=b.height()/u;
             if(w<=0||h<=0)return;
             c.save();c.translate(b.left,b.top);c.scale(u,u);
             p.setStyle(Paint.Style.FILL);p.setColor(fill);c.drawRect(0,0,w,h,p);
-            if(glassBorder)window(c,p,w,h,light);
+            if(glassBorder)lighting.draw(this,c,p,w,h);
+            Light light=lighting.target();
             if(w>12&&h>12){
                 if(glassBorder){
                     p.setStyle(Paint.Style.FILL);
