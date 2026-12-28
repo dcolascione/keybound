@@ -86,6 +86,20 @@ wait_for_results(){
   "${a[@]}" logcat -d -s AndroidRuntime
   return 1
 }
+# The public CI log must not contain unencrypted preview images. Only disposable
+# emulator fixtures are captured; the existing preview recipient can decrypt them.
+screenshot(){
+  local name="$1" cert
+  cert="$(dirname "$(realpath "$0")")/preview-screenshot-recipient.pem"
+  [[ "$name" =~ ^[a-z-]+$ ]]
+  "${a[@]}" exec-out screencap -p > "$tmp/$name.png"
+  openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+      -recip "$cert" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 \
+      -in "$tmp/$name.png" -out "$tmp/$name.cms"
+  printf 'KB_SCREENSHOT_BEGIN %s\n' "$name"
+  base64 -w 2048 "$tmp/$name.cms" | sed 's/^/KB_SCREENSHOT_DATA /'
+  printf 'KB_SCREENSHOT_END %s\n' "$name"
+}
 open_menu_item(){
   local label="$1" n
   for n in 1 2 3; do
@@ -102,6 +116,8 @@ open_menu_item(){
   printf 'Menu never showed: %s\n' "$label" >&2
   return 1
 }
+wait_for_text 'Hardware-bound client identities'
+screenshot home
 open_menu_item 'Device Support'
 wait_for_results
 grep -q 'content-desc="Sort by Profile' "$tmp/window.xml"
@@ -110,8 +126,10 @@ grep -q 'content-desc="Sort by StrongBox' "$tmp/window.xml"
 grep -qF '✓ Pass' "$tmp/window.xml"
 grep -qF '× Fail' "$tmp/window.xml"
 grep -qF '· Not run' "$tmp/window.xml"
+screenshot device-support
 tap Filters
 wait_for_text 'Filter device support'
+screenshot device-filters
 tap Cancel
 tap Refresh
 wait_for_results refreshed
@@ -119,6 +137,7 @@ echo 'Passed Android UI: Device Support scan, table, filter dialog and refresh.'
 "${a[@]}" shell input keyevent KEYCODE_BACK
 open_menu_item 'About Keybound'
 wait_for_text 'BSD 3-Clause'
+screenshot about
 tap Close
 open_menu_item Settings
 wait_for_text 'Remind me 24 hours after I mark a CSR as sent'
@@ -127,6 +146,7 @@ echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'
 wait_for_text 'Certificate workbench'
 wait_for_text 'Self-sign on this device'
+screenshot certificate-wizard
 tap 'Self-sign on this device'
 wait_for_text 'Issuer settings'
 wait_for_text 'Serial number (hex)'
@@ -155,6 +175,7 @@ hide_ime(){
 hide_ime
 tap 'Add a name or identity'
 wait_for_text 'DNS name'
+screenshot field-menu
 if grep -Eq 'text="(Extensions|Serial number|Alternative names \(SAN\)|Organization \(O\))"' "$tmp/window.xml"; then
   echo 'Unexpected nesting, attributes, or issuer-only field in identity picker' >&2; exit 1
 fi
@@ -177,6 +198,7 @@ if ! ui || ! grep -q 'content-desc="Choose Key usage"' "$tmp/window.xml"; then
 fi
 tap 'Choose Key usage'
 wait_for_text 'Key encipherment'
+screenshot key-usage
 tap 'Key encipherment'
 tap Apply
 tap 'Choose Extended key usage'
@@ -185,6 +207,7 @@ tap 'TLS server authentication'
 tap Apply
 tap Next
 wait_for_text '2 of 3 · Hardware key'
+screenshot hardware-key
 tap Next
 wait_for_text '3 of 3 · Review'
 wait_for_text 'Digital signature, Key encipherment'
