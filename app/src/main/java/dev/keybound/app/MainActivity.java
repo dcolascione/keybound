@@ -15,6 +15,7 @@ public final class MainActivity extends Activity {
     private static final int APPROVE=10,EXPORT=11,IMPORT=12,EXPORT_SUPPORT=13,NOTIFY_CSR=14;
     private static final int BG=KeyboundPalette.INK,CARD=KeyboundPalette.PANEL,TEXT=KeyboundPalette.TEXT,MUTED=KeyboundPalette.MUTED,ACCENT=KeyboundPalette.BRASS;
     private KeyboundApp app;
+    private GothicDecor.Backdrop background;
     private LinearLayout identities,detail;
     private TextView approvalState,detailTitle,detailState,detailInfo,detailWarning,status;
     private EditText url;
@@ -33,7 +34,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);app=(KeyboundApp)getApplication();
         selectPending(getIntent());
         if(saved!=null){pendingSupportExport=saved.getString("pendingSupportExport");exportKind=saved.getString("exportKind","csr");exportAlias=saved.getString("exportAlias");importAlias=saved.getString("importAlias");app.selectedAlias=saved.getString("selectedAlias",app.selectedAlias);app.approvalInFlight=saved.getBoolean("approvalInFlight",app.approvalInFlight);}
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);background=new GothicDecor.Backdrop(this);root.setBackground(background);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(20),dp(24),dp(20),dp(32));scroll.addView(content);
@@ -209,7 +210,7 @@ public final class MainActivity extends Activity {
         if(app.rows.isEmpty())identities.addView(text("No identities yet. Add one to request a CA certificate or create a self-signed certificate.",14,MUTED));
         for(IdentityRow row:app.rows){
             LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));
-            item.setBackground(GothicDecor.frame(this,row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG,row.alias.equals(app.selectedAlias)));
+            item.setBackground(GothicDecor.card(this,row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG,row.alias.equals(app.selectedAlias)));
             TextView name=text(row.name,17,TEXT);name.setTypeface(null,Typeface.BOLD);item.addView(name);
             item.addView(text("CN: "+row.requestedCn,13,MUTED));item.addView(text(row.stage,14,ACCENT));
             item.addView(text(row.hardware+" · Expires "+row.expires,12,MUTED));
@@ -217,7 +218,7 @@ public final class MainActivity extends Activity {
             item.setOnClickListener(v->{app.selectedAlias=row.alias;render();});
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);identities.addView(item,lp);
         }
-        IdentityRow row=selected();detail.setVisibility(row==null?View.GONE:View.VISIBLE);
+        IdentityRow row=selected();background.illuminate(row==null?GothicDecor.Light.AMBIENT:GothicDecor.Light.of(row.stage,row.hardware));detail.setVisibility(row==null?View.GONE:View.VISIBLE);
         if(row!=null){
             detailTitle.setText(row.name);detailState.setText(row.stage);detailInfo.setText(row.details);
             detailWarning.setVisibility(row.p256?View.VISIBLE:View.GONE);
@@ -265,7 +266,7 @@ public final class MainActivity extends Activity {
     }
     private void showSubjectDialog(IdentityRow row){
         if(getFragmentManager().findFragmentByTag("subject")!=null)return;
-        Bundle args=new Bundle();if(row!=null){args.putString("alias",row.alias);args.putString("name",row.name);args.putBoolean("installed",row.installed);
+        Bundle args=new Bundle();if(row!=null){args.putString("alias",row.alias);args.putString("name",row.name);args.putBoolean("installed",row.installed);args.putString("key_light",row.stage);args.putString("key_backing",row.hardware);
             android.content.SharedPreferences prefs=app.catalog.store(row.alias).prefs;
             args.putInt("self_signed_draft_days",prefs.getInt("self_signed_draft_days",0));
             CsrSubject subject=CsrSettings.read(prefs);for(String key:CsrSubject.KEYS)args.putString(key,subject.get(key));}
@@ -297,6 +298,7 @@ public final class MainActivity extends Activity {
         private final List<FieldRow> fields=new ArrayList<>();
         private LinearLayout identityRows,attributeRows,identityAdd,attributeAdd;
         private EnrollmentKey enrollmentKey;
+        private GothicDecor.Backdrop wizardGlass;
         private CheckBox unlocked,recentAuth,rawRsa;private Spinner authMethod;
         private LinearLayout authOptions,advancedOptions;
         private static boolean repeated(int kind){return kind==6||kind==7;}
@@ -635,7 +637,7 @@ public final class MainActivity extends Activity {
             selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
             LinearLayout form=pages[0];
             LinearLayout record=panel(activity,form,0);
-            record.setBackground(GothicDecor.frame(activity,0xff251e20,true));
+            record.setBackground(GothicDecor.card(activity,0xff251e20,true));
             record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
             TextView folio=activity.text("Certificate workbench",21,BRASS);
             GothicDecor.heading(folio);folio.setGravity(Gravity.CENTER);
@@ -704,6 +706,7 @@ public final class MainActivity extends Activity {
                 rsaControl.setVisibility(enrollmentKey.supportsRawRsa?View.VISIBLE:View.GONE);
                 chooseKey.setOnClickListener(v->EnrollmentKeyPicker.show(activity,activity.app.deviceSupport,enrollmentKey,key->{
                     enrollmentKey=key;
+                    relight();
                     chooseKey.setText(key.label+"  ▾");
                     rsaControl.setVisibility(key.supportsRawRsa?View.VISIBLE:View.GONE);
                     if(!key.supportsRawRsa)rawRsa.setChecked(false);
@@ -747,7 +750,7 @@ public final class MainActivity extends Activity {
                 withInfo(activity,advancedOptions,challengeGroup,"Challenge from your CA",
                     "If your CA gave you a one-time value in hex, paste it here. Android includes it in the signed hardware attestation so the CA can verify it was made for this request. Otherwise Keybound generates 32 random bytes automatically. A locally generated value cannot prove freshness to a CA that did not provide it.");
             }
-            scroll=new ScrollView(activity);scroll.addView(content);
+            scroll=new ScrollView(activity);wizardGlass=new GothicDecor.Backdrop(activity);scroll.setBackground(wizardGlass);scroll.addView(content);
             return new GothicDecor.Builder(activity).setTitle("Certificate wizard").setView(scroll)
                 .setNegativeButton("Cancel",null).setNeutralButton("Back",null).setPositiveButton("Next",null).create();
         }
@@ -757,6 +760,11 @@ public final class MainActivity extends Activity {
             try{days=Integer.parseInt(validDays.getText().toString().trim());}catch(NumberFormatException e){days=0;}
             if(days<1||days>3650){showIssuerError(validDays,"Enter 1 to 3650 days.");throw new IllegalArgumentException("Enter a validity from 1 to 3650 days.");}
             return days;
+        }
+        private void relight(){
+            GothicDecor.Light light=enrollmentKey!=null?GothicDecor.Light.of(enrollmentKey.algorithm,enrollmentKey.backing):GothicDecor.Light.of(getArguments().getString("key_light"),getArguments().getString("key_backing"));
+            if(wizardGlass!=null)wizardGlass.illuminate(light);
+            GothicDecor.illuminate((AlertDialog)getDialog(),light);
         }
         private void showStep(){
             AlertDialog dialog=(AlertDialog)getDialog();
@@ -783,6 +791,7 @@ public final class MainActivity extends Activity {
         @Override public void onStart(){
             super.onStart();AlertDialog dialog=(AlertDialog)getDialog();
             GothicDecor.dress(dialog);
+            relight();
             showStep();
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(step>0){step--;showStep();}});
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -923,7 +932,7 @@ public final class MainActivity extends Activity {
         app.main.postDelayed(()->{if(isDestroyed()||isFinishing()||!hasWindowFocus()||!app.pickerWaiting||request!=app.pickerRequest)return;app.pickerWaiting=false;app.showResult("Android has not returned a certificate-picker result after 15 seconds. Retry and report your Android version if no picker appears.");},Math.max(500,15000-(SystemClock.elapsedRealtime()-app.pickerStarted)));
     }
     private LinearLayout card(LinearLayout parent){
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));box.setBackground(GothicDecor.frame(this,CARD,true));
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));box.setBackground(GothicDecor.card(this,CARD,true));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(16);parent.addView(box,params);return box;
     }
     private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}

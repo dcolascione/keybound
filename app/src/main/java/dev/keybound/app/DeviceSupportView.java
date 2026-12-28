@@ -27,6 +27,7 @@ import org.json.*;
 final class DeviceSupportView extends LinearLayout {
     private static final int INK=KeyboundPalette.TEXT, MUTED=KeyboundPalette.MUTED, CARD=KeyboundPalette.PANEL,
         ALTERNATE=KeyboundPalette.ALTERNATE, LINE=KeyboundPalette.SEAM, PASS=0xffbdd9a7, FAIL=0xffffbab0;
+    private final GothicDecor.Backdrop glass;
     private final TextView status;
     private final ProgressBar scanProgress;
     private final TextView filter;
@@ -43,7 +44,7 @@ final class DeviceSupportView extends LinearLayout {
         super(context);
         setOrientation(VERTICAL);
         setPadding(dp(10),dp(8),dp(10),dp(4));
-        setBackgroundColor(KeyboundPalette.INK);
+        glass=new GothicDecor.Backdrop(context);setBackground(glass);
         TextView title=text("Device Support",24,KeyboundPalette.BRASS);
         title.setGravity(Gravity.CENTER);
         title.setTypeface(Typeface.create("serif",Typeface.BOLD));
@@ -196,6 +197,7 @@ final class DeviceSupportView extends LinearLayout {
         matchCount.setText(rows.isEmpty()?"":active==0?visible+" profiles":visible+" of "+rows.size()+" profiles");
     }
     private void renderTable(){
+        glass.illuminate(GothicDecor.Light.of(selected[0]!=null?selected[0]:selected[2],null));
         table.removeAllViews();
         TableRow heading=new TableRow(getContext());
         heading.setBackground(GothicDecor.frame(getContext(),KeyboundPalette.OXBLOOD,true));
@@ -246,7 +248,7 @@ final class DeviceSupportView extends LinearLayout {
         int idx=0;
         for(Row item:visible){
             TableRow row=new TableRow(getContext());
-            row.setBackgroundColor(idx++%2==0?CARD:ALTERNATE);
+            row.setBackgroundColor(idx++%2==0?0xe62b2224:0xe6302629);
             TextView details=text(item.profile+" ›",13,INK);details.setBackground(ripple());details.setFocusable(true);
             details.setContentDescription("Show test results for "+item.profile);
             details.setMaxLines(2);details.setEllipsize(TextUtils.TruncateAt.END);
@@ -258,10 +260,11 @@ final class DeviceSupportView extends LinearLayout {
         }
     }
     private void showDetails(Row row){
-        new GothicDecor.Builder(getContext()).setTitle(row.profile)
+        AlertDialog details=new GothicDecor.Builder(getContext()).setTitle(row.profile)
             .setMessage(row.tee.describe("TEE")+"\n\n"+row.strongbox.describe("StrongBox")
                 +"\n\n"+row.software.describe("Software"))
             .setPositiveButton("OK",null).show();
+        GothicDecor.illuminate(details,GothicDecor.Light.of(row.profile,null));
     }
     private TextView resultCell(String profile,String backend,Result result){
         String label=result.label();

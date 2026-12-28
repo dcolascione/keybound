@@ -127,10 +127,30 @@ grep -qF '✓ Pass' "$tmp/window.xml"
 grep -qF '× Fail' "$tmp/window.xml"
 grep -qF '· Not run' "$tmp/window.xml"
 screenshot device-support
+tap "Show test results for RSA-2048 · PKCS#1"
+wait_for_text "TEE ·"
+screenshot rsa-light
+tap OK
 tap Filters
 wait_for_text 'Filter device support'
 screenshot device-filters
-tap Cancel
+tap Algorithm android.widget.Spinner
+wait_for_text 'text="EC"'
+tap EC
+tap Apply
+wait_for_text 'Filters (1)'
+screenshot ec-light
+tap 'Filters (1)'
+tap 'Clear filters'
+tap Filters
+tap 'PQ category' android.widget.Spinner
+wait_for_text 'Post-quantum public key'
+tap 'Post-quantum public key'
+tap Apply
+wait_for_text 'Filters (1)'
+screenshot pq-light
+tap 'Filters (1)'
+tap 'Clear filters'
 tap Refresh
 wait_for_results refreshed
 echo 'Passed Android UI: Device Support scan, table, filter dialog and refresh.'
