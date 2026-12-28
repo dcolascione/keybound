@@ -48,20 +48,9 @@ final class DeviceSupportView extends LinearLayout {
         title.setGravity(Gravity.CENTER);
         title.setTypeface(Typeface.create("serif",Typeface.BOLD));
         title.setPadding(dp(8),dp(8),dp(8),dp(8));
-        title.setBackground(panel(KeyboundPalette.OXBLOOD,KeyboundPalette.SEAM));
+        title.setBackground(GothicDecor.frame(context,KeyboundPalette.OXBLOOD,true));
         addView(title,new LayoutParams(-1,-2));
-        View glass=new View(context){
-            private final android.graphics.Paint paint=new android.graphics.Paint();
-            @Override protected void onDraw(android.graphics.Canvas canvas){
-                int[] colors={0xff744157,0xffd6943e,0xff874535,0xffa15d67,0xff593447};
-                int width=dp(16);
-                for(int x=0,i=0;x<getWidth();x+=width,i++){
-                    paint.setColor(colors[i%colors.length]);
-                    canvas.drawRect(x,0,Math.min(x+width-dp(1),getWidth()),getHeight(),paint);
-                }
-            }
-        };
-        addView(glass,new LayoutParams(-1,dp(4)));
+        addView(GothicDecor.frieze(context),new LayoutParams(-1,dp(25)));
         LinearLayout intro=new LinearLayout(context);
         intro.setGravity(Gravity.CENTER_VERTICAL);
         status=text("",13,MUTED);
@@ -73,7 +62,7 @@ final class DeviceSupportView extends LinearLayout {
         info.setBackground(ripple());
         info.setFocusable(true);
         intro.addView(info,new LayoutParams(dp(48),dp(48)));
-        info.setOnClickListener(v->new AlertDialog.Builder(getContext()).setTitle("Key backends")
+        info.setOnClickListener(v->new GothicDecor.Builder(getContext()).setTitle("Key backends")
             .setMessage("TEE: An isolated environment on the phone’s main processor.\n\n"
                 +"StrongBox: A dedicated security chip, separate from the main processor.\n\n"
                 +"Software: A regular cryptographic provider, without an isolated key store.")
@@ -93,7 +82,7 @@ final class DeviceSupportView extends LinearLayout {
         filter.setPadding(dp(12),0,dp(12),0);
         filter.setMinHeight(dp(48));
         filter.setGravity(Gravity.CENTER_VERTICAL);
-        filter.setBackground(panel(KeyboundPalette.OXBLOOD,LINE));
+        filter.setBackground(GothicDecor.key(context,KeyboundPalette.OXBLOOD,true));
         filter.setFocusable(true);
         filter.setOnClickListener(v->showFilters());
         filterBar.setPadding(dp(2),dp(4),dp(2),dp(4));
@@ -119,6 +108,7 @@ final class DeviceSupportView extends LinearLayout {
         TextView footer=text("Tap a heading to sort or a profile for details.",12,MUTED);
         footer.setPadding(dp(2),dp(5),dp(2),dp(3));
         addView(footer);
+        addView(GothicDecor.frieze(context),new LayoutParams(-1,dp(7)));
     }
 
     void update(String json,boolean running,String error,String progress){
@@ -188,7 +178,7 @@ final class DeviceSupportView extends LinearLayout {
             spinner.setSelection(selected[i]==null?0:Math.max(0,options.indexOf(selected[i])));
             controls.add(spinner);form.addView(spinner,new LayoutParams(-1,dp(48)));
         }
-        new AlertDialog.Builder(getContext()).setTitle("Filter device support").setView(form)
+        new GothicDecor.Builder(getContext()).setTitle("Filter device support").setView(form)
             .setPositiveButton("Apply",(d,w)->{
                 for(int i=0;i<selected.length;i++){
                     int at=controls.get(i).getSelectedItemPosition();
@@ -208,7 +198,7 @@ final class DeviceSupportView extends LinearLayout {
     private void renderTable(){
         table.removeAllViews();
         TableRow heading=new TableRow(getContext());
-        heading.setBackgroundColor(KeyboundPalette.OXBLOOD);
+        heading.setBackground(GothicDecor.frame(getContext(),KeyboundPalette.OXBLOOD,true));
         String[] labels={"Profile","TEE","StrongBox","Software"};
         for(int i=0;i<labels.length;i++){
             final int column=i;
@@ -268,7 +258,7 @@ final class DeviceSupportView extends LinearLayout {
         }
     }
     private void showDetails(Row row){
-        new AlertDialog.Builder(getContext()).setTitle(row.profile)
+        new GothicDecor.Builder(getContext()).setTitle(row.profile)
             .setMessage(row.tee.describe("TEE")+"\n\n"+row.strongbox.describe("StrongBox")
                 +"\n\n"+row.software.describe("Software"))
             .setPositiveButton("OK",null).show();

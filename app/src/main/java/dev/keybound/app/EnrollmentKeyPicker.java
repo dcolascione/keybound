@@ -26,6 +26,7 @@ final class EnrollmentKeyPicker {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(context,20),dp(context,6),dp(context,20),dp(context,8));
         TextView status=new TextView(context);status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(GothicDecor.frieze(context),new LinearLayout.LayoutParams(-1,dp(context,24)));
         panel.addView(status);
         ListView list=new ListView(context);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         int height=Math.min(dp(context,340),context.getResources().getDisplayMetrics().heightPixels/3);
@@ -34,7 +35,7 @@ final class EnrollmentKeyPicker {
         List<EnrollmentKey> keys=new ArrayList<>(),visible=new ArrayList<>();
         ArrayAdapter<String> labels=new ArrayAdapter<>(context,android.R.layout.simple_list_item_single_choice);
         list.setAdapter(labels);
-        AlertDialog dialog=new AlertDialog.Builder(context).setTitle("Choose a signing key").setView(panel)
+        AlertDialog dialog=new GothicDecor.Builder(context).setTitle("Choose a signing key").setView(panel)
             .setNeutralButton("Filters",null).setNegativeButton("Cancel",null).create();
 
         Runnable render=()->{
@@ -81,7 +82,7 @@ final class EnrollmentKeyPicker {
             }
         };
         dialog.setOnDismissListener(d->main.removeCallbacks(observe));
-        dialog.show();
+        dialog.show();GothicDecor.dress(dialog);
         support.start(false);
         observe.run();
     }
@@ -112,7 +113,7 @@ final class EnrollmentKeyPicker {
             spinner.setAdapter(adapter);spinner.setSelection(Math.max(0,choices.indexOf(selected[i])));
             controls.add(spinner);form.addView(spinner,new LinearLayout.LayoutParams(-1,dp(context,48)));
         }
-        new AlertDialog.Builder(context).setTitle("Filter signing keys").setView(form)
+        new GothicDecor.Builder(context).setTitle("Filter signing keys").setView(form)
             .setPositiveButton("Apply",(d,w)->{
                 for(int i=0;i<selected.length;i++){
                     int at=controls.get(i).getSelectedItemPosition();

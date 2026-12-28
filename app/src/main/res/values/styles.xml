@@ -9,6 +9,7 @@
         <item name="android:textColorSecondary">#C9B6A4</item>
         <item name="android:buttonStyle">@style/KeyboundButton</item>
         <item name="android:alertDialogTheme">@style/KeyboundDialog</item>
+        <item name="android:popupMenuStyle">@style/KeyboundPopup</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowBackground">#20191B</item>
@@ -25,6 +26,10 @@
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingLeft">12dp</item>
         <item name="android:paddingRight">12dp</item>
+    </style>
+
+    <style name="KeyboundPopup" parent="android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/keybound_popup</item>
     </style>
 
     <style name="KeyboundDialog" parent="android:style/Theme.Material.Dialog.Alert">

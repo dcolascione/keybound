@@ -3,7 +3,6 @@ package dev.keybound.app;
 import android.app.*;
 import android.content.*;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.security.KeyChain;
@@ -51,13 +50,14 @@ public final class MainActivity extends Activity {
             }return true;});popup.show();
         });
         content.addView(text("Hardware-bound client identities",16,MUTED));
+        content.addView(GothicDecor.frieze(this),new LinearLayout.LayoutParams(-1,dp(42)));
         LinearLayout authorization=card(content);approvalState=text("Checking Android approval…",14,ACCENT);authorization.addView(approvalState);
         approve=button(authorization,"Approve Keybound in Android",()->app.requestApproval(null));
-        LinearLayout list=card(content);list.addView(text("Identities",23,TEXT));
+        LinearLayout list=card(content);TextView identityHeading=text("Identities",23,ACCENT);GothicDecor.heading(identityHeading);list.addView(identityHeading);
         list.addView(text("Each identity has its own key, CSR, and certificate. Select an identity to continue its enrollment or manage it.",13,MUTED));
         identities=new LinearLayout(this);identities.setOrientation(LinearLayout.VERTICAL);list.addView(identities);
         add=button(list,"+ Add identity",()->showSubjectDialog(null));
-        detail=card(content);detailTitle=text("",22,TEXT);detail.addView(detailTitle);
+        detail=card(content);detailTitle=text("",22,ACCENT);GothicDecor.heading(detailTitle);detail.addView(detailTitle);
         detailState=text("",14,ACCENT);detail.addView(detailState);
         detailWarning=text(KeyUse.P256_WARNING,14,0xffffb6a6);detail.addView(detailWarning);
         detailInfo=text("",13,MUTED);detailInfo.setTextIsSelectable(true);detail.addView(detailInfo);
@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
         });
         abortCsr=button(detail,"Abort pending CSR…",()->{
             IdentityStore store=app.catalog.store(selectedAlias());
-            new AlertDialog.Builder(this).setTitle("Abort this certificate request?")
+            new GothicDecor.Builder(this).setTitle("Abort this certificate request?")
                 .setMessage("This clears the pending CSR and its reminder. Your key and any installed certificate stay in place. Cancel the request separately with your CA if you sent it.")
                 .setNegativeButton("Keep request",null).setPositiveButton("Abort CSR",(d,w)->
                     app.runWithDialog("Aborting CSR…",()->{store.abortCsr();return "CSR aborted. No key or installed certificate was deleted.";})).show();
@@ -94,7 +94,7 @@ public final class MainActivity extends Activity {
             app.runWithDialog("Testing HTTPS for selected identity…",()->TlsProbe.test(app,alias,target,exact));
         });
         delete=button(detail,"Delete this identity…",this::deleteSelected);
-        LinearLayout activity=card(content);activity.addView(text("ACTIVITY",12,ACCENT));status=text("",14,TEXT);status.setTextIsSelectable(true);activity.addView(status);
+        LinearLayout activity=card(content);TextView activityHeading=text("Activity",18,ACCENT);GothicDecor.heading(activityHeading);activity.addView(activityHeading);status=text("",14,TEXT);status.setTextIsSelectable(true);activity.addView(status);
         content.addView(text("Keep Keybound installed. Removing it or revoking its credential-management role can remove its keys. Exported bundles contain no private key.\n\nKeybound "+installedVersion()+" · Android KeyChain",12,MUTED));
         setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);updateSupport=this::updateDeviceSupport;
         app.supportListener=new java.lang.ref.WeakReference<>(updateSupport);render();
@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);selectPending(intent);render();}
     private void showAbout(){
-        new AlertDialog.Builder(this).setTitle("About Keybound")
+        new GothicDecor.Builder(this).setTitle("About Keybound")
             .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause")
             .setNeutralButton("Source code",(d,w)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/dcolascione/keybound")));}
@@ -115,7 +115,7 @@ public final class MainActivity extends Activity {
             }).setPositiveButton("Close",null).show();
     }
     private void showSettings(){
-        new AlertDialog.Builder(this).setTitle("Settings").setMultiChoiceItems(
+        new GothicDecor.Builder(this).setTitle("Settings").setMultiChoiceItems(
             new String[]{"Remind me 24 hours after I mark a CSR as sent"},new boolean[]{CsrReminders.enabled(this)},
             (d,i,checked)->{
                 if(checked&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -139,12 +139,12 @@ public final class MainActivity extends Activity {
     }
     private void showDeviceSupport(){
         deviceSupportView=new DeviceSupportView(this);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(deviceSupportView)
+        AlertDialog dialog=new GothicDecor.Builder(this).setView(deviceSupportView)
             .setPositiveButton("Close",null).setNeutralButton("Refresh",null)
             .setNegativeButton("Export JSON",null).create();
         dialog.setOnDismissListener(d->{deviceSupportDialog=null;deviceSupportView=null;});
         deviceSupportDialog=dialog;dialog.show();
-        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(KeyboundPalette.INK));
+        GothicDecor.dress(dialog);
         dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->app.deviceSupport.start(true));
@@ -209,7 +209,7 @@ public final class MainActivity extends Activity {
         if(app.rows.isEmpty())identities.addView(text("No identities yet. Add one to request a CA certificate or create a self-signed certificate.",14,MUTED));
         for(IdentityRow row:app.rows){
             LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));
-            GradientDrawable background=new GradientDrawable();background.setColor(row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG);background.setCornerRadius(dp(7));background.setStroke(dp(1),row.alias.equals(app.selectedAlias)?ACCENT:KeyboundPalette.SEAM);item.setBackground(background);
+            item.setBackground(GothicDecor.frame(this,row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG,row.alias.equals(app.selectedAlias)));
             TextView name=text(row.name,17,TEXT);name.setTypeface(null,Typeface.BOLD);item.addView(name);
             item.addView(text("CN: "+row.requestedCn,13,MUTED));item.addView(text(row.stage,14,ACCENT));
             item.addView(text(row.hardware+" · Expires "+row.expires,12,MUTED));
@@ -248,19 +248,19 @@ public final class MainActivity extends Activity {
         if(!hasWindowFocus()||app.isBusy()||isFinishing()||isDestroyed())return;
         if(app.result!=null&&resultDialog==null){
             KeyboundApp.Result result=app.result;displayedResult=result;
-            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(result.exportKind==null?"Keybound result":result.exportKind.equals("certificate")?"Certificate ready":"CSR ready").setMessage(result.message);
+            AlertDialog.Builder dialog=new GothicDecor.Builder(this).setTitle(result.exportKind==null?"Keybound result":result.exportKind.equals("certificate")?"Certificate ready":"CSR ready").setMessage(result.message);
             if(result.exportKind==null)dialog.setPositiveButton("OK",(d,w)->app.clearResult(result));
             else dialog.setPositiveButton(result.exportKind.equals("certificate")?"Export certificate":"Export CSR",(d,w)->{
                 app.clearResult(result);try{export(result.alias,result.exportKind);}catch(Exception e){app.showResult(KeyboundApp.error(e));}
             }).setNegativeButton("Later",(d,w)->app.clearResult(result));
-            dialog.setOnCancelListener(d->app.clearResult(result));resultDialog=dialog.create();resultDialog.show();
+            dialog.setOnCancelListener(d->app.clearResult(result));resultDialog=dialog.create();resultDialog.show();GothicDecor.dress(resultDialog);
         }else if(app.importReview!=null&&importDialog==null&&app.result==null){
             KeyboundApp.ImportReview review=app.importReview;displayedImport=review;
             Runnable cancel=()->{if(app.importReview==review){app.importReview=null;app.notifyUi();}};
-            importDialog=new AlertDialog.Builder(this).setTitle("Import into selected identity").setMessage(review.preview)
+            importDialog=new GothicDecor.Builder(this).setTitle("Import into selected identity").setMessage(review.preview)
                 .setNegativeButton("Cancel",(d,w)->cancel.run()).setOnCancelListener(d->cancel.run())
                 .setPositiveButton("Import",(d,w)->{cancel.run();IdentityStore store=app.catalog.store(review.alias);app.runWithDialog("Installing certificate…",()->store.install(review.bytes));}).create();
-            importDialog.show();
+            importDialog.show();GothicDecor.dress(importDialog);
         }
     }
     private void showSubjectDialog(IdentityRow row){
@@ -394,7 +394,7 @@ public final class MainActivity extends Activity {
             }
             info.setContentDescription("About "+title);
             info.setTooltipText("About "+title);
-            info.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle(title).setMessage(explanation)
+            info.setOnClickListener(v->new GothicDecor.Builder(activity).setTitle(title).setMessage(explanation)
                 .setPositiveButton("OK",null).show());
             row.addView(info,new LinearLayout.LayoutParams(activity.dp(48),activity.dp(48)));
             parent.addView(row);
@@ -420,7 +420,7 @@ public final class MainActivity extends Activity {
             List<String> current=CsrSubject.selectedUsage(key,(String)button.getTag(),true);
             boolean[] checked=new boolean[options.length];
             for(int i=0;i<options.length;i++)checked[i]=current.contains(options[i]);
-            AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(FIELD_TYPES[kind])
+            AlertDialog dialog=new GothicDecor.Builder(activity).setTitle(FIELD_TYPES[kind])
                 .setMultiChoiceItems(labels,checked,(d,i,on)->checked[i]=on)
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create();
             dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -428,13 +428,13 @@ public final class MainActivity extends Activity {
                 for(int i=0;i<options.length;i++)if(checked[i])selected.add(options[i]);
                 String raw=selected.isEmpty()?"omit":String.join(", ",selected);
                 try{CsrSubject.normalizeUsage(key,raw);}
-                catch(IllegalArgumentException e){new AlertDialog.Builder(activity).setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
+                catch(IllegalArgumentException e){new GothicDecor.Builder(activity).setMessage(e.getMessage()).setPositiveButton("OK",null).show();return;}
                 setUsageButton(button,key,raw);
                 FieldRow row=firstField(kind);
                 if(row!=null)row.error().setVisibility(View.GONE);
                 updatePreview();dialog.dismiss();
             }));
-            dialog.show();
+            dialog.show();GothicDecor.dress(dialog);
         }
         private FieldRow addField(MainActivity activity,int kind,String value){
             LinearLayout parent=Arrays.stream(IDENTITY_TYPES).anyMatch(i->i==kind)?identityRows:attributeRows;
@@ -493,6 +493,7 @@ public final class MainActivity extends Activity {
             heading.setTypeface(Typeface.create("serif",Typeface.BOLD));
             heading.setPadding(activity.dp(5),activity.dp(14),0,activity.dp(3));
             parent.addView(heading);
+            parent.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(7)));
         }
         private static LinearLayout rail(MainActivity activity,LinearLayout parent){
             LinearLayout view=new LinearLayout(activity){
@@ -519,12 +520,7 @@ public final class MainActivity extends Activity {
         private static void workbenchKey(MainActivity activity,Button button,String text,KeyStyle style){
             boolean remove=style==KeyStyle.REMOVE, add=style==KeyStyle.ADD;
             int[] tones=add?new int[]{0xff4d252d,0xff30191f}:new int[]{0xff342a2c,0xff2c2326};
-            android.graphics.drawable.GradientDrawable key=new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,tones);
-            key.setCornerRadius(activity.dp(6));
-            key.setStroke(activity.dp(1),add?0xff8e6548:0xff67534c);
-            var ripple=new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x40dcc393),key,null);
+            android.graphics.drawable.Drawable ripple=GothicDecor.key(activity,tones[0],add);
             button.setBackground(remove?new android.graphics.drawable.InsetDrawable(ripple,activity.dp(10)):ripple);
             button.setText(text);button.setAllCaps(false);button.setTextColor(add?BRASS:0xffdfcfb8);button.setTextSize(remove?17:14);
             if(add)button.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.NORMAL));
@@ -565,33 +561,9 @@ public final class MainActivity extends Activity {
                 var choices=getChoices.get();
                 if(choices.isEmpty())return;
                 ScrollView surface=new ScrollView(activity);
-                final int rim=activity.dp(4);
+                final int rim=activity.dp(8);
                 surface.setPadding(rim,rim,rim,rim);
-                surface.setBackground(new android.graphics.drawable.Drawable(){
-                    private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                    @Override public void draw(android.graphics.Canvas c){
-                        var b=getBounds();float r=activity.dp(5);
-                        paint.setColor(0xff1e151b);c.drawRoundRect(b.left,b.top,b.right,b.bottom,r,r,paint);
-                        int[] glass={0xff744157,0xffd6943e,0xff874535,0xffa15d67,0xff593447};
-                        int pane=activity.dp(17), lead=Math.max(1,activity.dp(1));
-                        c.save();var clip=new android.graphics.Path();
-                        clip.addRoundRect(new android.graphics.RectF(b),r,r,android.graphics.Path.Direction.CW);c.clipPath(clip);
-                        for(int x=b.left,i=0;x<b.right;x+=pane,i++){
-                            paint.setColor(glass[i%glass.length]);
-                            c.drawRect(x,b.top,Math.min(x+pane-lead,b.right),b.top+rim,paint);
-                            c.drawRect(x,b.bottom-rim,Math.min(x+pane-lead,b.right),b.bottom,paint);
-                        }
-                        for(int y=b.top+rim,i=1;y<b.bottom-rim;y+=pane,i++){
-                            paint.setColor(glass[i%glass.length]);
-                            c.drawRect(b.left,y,b.left+rim,Math.min(y+pane-lead,b.bottom-rim),paint);
-                            c.drawRect(b.right-rim,y,b.right,Math.min(y+pane-lead,b.bottom-rim),paint);
-                        }
-                        c.restore();
-                    }
-                    @Override public void setAlpha(int a){}
-                    @Override public void setColorFilter(android.graphics.ColorFilter f){}
-                    @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
-                });
+                surface.setBackground(GothicDecor.glassFrame(activity));
                 LinearLayout options=new LinearLayout(activity);options.setOrientation(LinearLayout.VERTICAL);
                 options.setBackgroundColor(0xff2c2326);surface.addView(options);
                 for(var choice:choices){
@@ -663,46 +635,14 @@ public final class MainActivity extends Activity {
             selfOptions.setVisibility(selfSigned()?View.VISIBLE:View.GONE);
             LinearLayout form=pages[0];
             LinearLayout record=panel(activity,form,0);
-            android.graphics.drawable.GradientDrawable paper=new android.graphics.drawable.GradientDrawable();
-            paper.setColor(0xff251e20);paper.setCornerRadius(activity.dp(10));paper.setStroke(activity.dp(1),RAIL);
-            record.setBackground(paper);record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
+            record.setBackground(GothicDecor.frame(activity,0xff251e20,true));
+            record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
             TextView folio=activity.text("Certificate workbench",21,BRASS);
-            folio.setTypeface(Typeface.create("serif",Typeface.BOLD));folio.setGravity(Gravity.CENTER);
-            folio.setPadding(activity.dp(8),activity.dp(9),activity.dp(8),activity.dp(7));
-            android.graphics.drawable.GradientDrawable cap=new android.graphics.drawable.GradientDrawable();
-            float apex=activity.dp(30), foot=activity.dp(4);
-            cap.setColor(0xff48252d);cap.setStroke(activity.dp(1),RAIL);
-            cap.setCornerRadii(new float[]{apex,apex,apex,apex,foot,foot,foot,foot});
+            GothicDecor.heading(folio);folio.setGravity(Gravity.CENTER);
             LinearLayout crown=new LinearLayout(activity);crown.setOrientation(LinearLayout.VERTICAL);
-            crown.setBackground(cap);record.addView(crown,new LinearLayout.LayoutParams(-1,-2));
-            View crest=new View(activity){
-                private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                @Override protected void onDraw(android.graphics.Canvas c){
-                    float x=getWidth()/2f,y=getHeight()/2f+activity.dp(3),u=activity.dp(1);
-                    paint.setColor(0xffb28b54);paint.setStrokeWidth(2*u);
-                    for(int side:new int[]{-1,1}){
-                        float a=x+side*21*u,b=x+side*49*u,d=x+side*91*u;
-                        c.drawLine(a,y-8*u,b,y-8*u,paint);c.drawLine(b,y-8*u,b+side*10*u,y,paint);
-                        c.drawLine(b+side*10*u,y,d,y,paint);c.drawCircle(d,y,3*u,paint);
-                        c.drawLine(a,y+8*u,d-side*9*u,y+8*u,paint);
-                    }
-                    var wheel=new android.graphics.Path();
-                    for(int i=0;i<48;i++){
-                        double angle=i*Math.PI/24;float r=(i%4==0||i%4==3?20:23)*u;
-                        float a=x+(float)Math.cos(angle)*r,b=y+(float)Math.sin(angle)*r;
-                        if(i==0)wheel.moveTo(a,b);else wheel.lineTo(a,b);
-                    }
-                    wheel.close();paint.setColor(0xffa48854);c.drawPath(wheel,paint);
-                    paint.setColor(0xff50282c);c.drawCircle(x,y,17*u,paint);
-                    paint.setColor(BRASS);
-                    c.save();c.rotate(45,x,y-5*u);paint.setStyle(android.graphics.Paint.Style.STROKE);
-                    paint.setStrokeWidth(u);c.drawRect(x-3*u,y-8*u,x+3*u,y-2*u,paint);c.restore();
-                    paint.setStyle(android.graphics.Paint.Style.FILL);
-                    c.drawLine(x,y-1*u,x,y+10*u,paint);c.drawLine(x,y+8*u,x+5*u,y+8*u,paint);
-                }
-            };
-            crest.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            crown.addView(crest,new LinearLayout.LayoutParams(-1,activity.dp(50)));
+            crown.setBackground(GothicDecor.frame(activity,KeyboundPalette.OXBLOOD,true));
+            record.addView(crown,new LinearLayout.LayoutParams(-1,-2));
+            crown.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(50)));
             folio.setPadding(activity.dp(8),0,activity.dp(8),activity.dp(8));
             crown.addView(folio,new LinearLayout.LayoutParams(-1,-2));
             TextView issueHeading=activity.text("Issue as",16,BRASS);
@@ -808,7 +748,7 @@ public final class MainActivity extends Activity {
                     "If your CA gave you a one-time value in hex, paste it here. Android includes it in the signed hardware attestation so the CA can verify it was made for this request. Otherwise Keybound generates 32 random bytes automatically. A locally generated value cannot prove freshness to a CA that did not provide it.");
             }
             scroll=new ScrollView(activity);scroll.addView(content);
-            return new AlertDialog.Builder(activity).setTitle("Certificate wizard").setView(scroll)
+            return new GothicDecor.Builder(activity).setTitle("Certificate wizard").setView(scroll)
                 .setNegativeButton("Cancel",null).setNeutralButton("Back",null).setPositiveButton("Next",null).create();
         }
         private int days(){
@@ -842,16 +782,7 @@ public final class MainActivity extends Activity {
         }
         @Override public void onStart(){
             super.onStart();AlertDialog dialog=(AlertDialog)getDialog();
-            if(dialog.getWindow()!=null){
-                var backdrop=new android.graphics.drawable.GradientDrawable();
-                backdrop.setCornerRadius(getResources().getDisplayMetrics().density*12);
-                backdrop.setColor(DIALOG_INK);
-                backdrop.setStroke(Math.max(1,(int)getResources().getDisplayMetrics().density),0xff57443d);
-                dialog.getWindow().setBackgroundDrawable(backdrop);
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(BRASS);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(0xffc9b38b);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(0xffc9b38b);
+            GothicDecor.dress(dialog);
             showStep();
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{if(step>0){step--;showStep();}});
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -912,7 +843,7 @@ public final class MainActivity extends Activity {
                 LinearLayout tree=new LinearLayout(this);tree.setOrientation(LinearLayout.VERTICAL);
                 tree.setPadding(dp(16),0,dp(16),dp(16));scroll.addView(tree);
                 for(var node:actual.children())SubjectDialog.structureNode(this,tree,node);
-                new AlertDialog.Builder(this).setTitle(actual.name()).setView(scroll)
+                new GothicDecor.Builder(this).setTitle(actual.name()).setView(scroll)
                     .setPositiveButton("Close",null).show();
             });
             return "Read the installed certificate.";
@@ -961,7 +892,7 @@ public final class MainActivity extends Activity {
     }
     private void deleteSelected(){
         IdentityRow row=selected();if(row==null)return;String alias=row.alias;
-        new AlertDialog.Builder(this).setTitle("Delete "+row.name+"?")
+        new GothicDecor.Builder(this).setTitle("Delete "+row.name+"?")
             .setMessage(row.hasKey?"Permanently removes this identity’s hardware key and certificate. Exported bundles cannot restore the key.":"Remove this draft? Any existing key must be accessible before it can be deleted.")
             .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                 IdentityStore store=app.catalog.store(alias);
@@ -992,7 +923,7 @@ public final class MainActivity extends Activity {
         app.main.postDelayed(()->{if(isDestroyed()||isFinishing()||!hasWindowFocus()||!app.pickerWaiting||request!=app.pickerRequest)return;app.pickerWaiting=false;app.showResult("Android has not returned a certificate-picker result after 15 seconds. Retry and report your Android version if no picker appears.");},Math.max(500,15000-(SystemClock.elapsedRealtime()-app.pickerStarted)));
     }
     private LinearLayout card(LinearLayout parent){
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));GradientDrawable bg=new GradientDrawable();bg.setColor(CARD);bg.setCornerRadius(dp(9));bg.setStroke(dp(1),KeyboundPalette.SEAM);box.setBackground(bg);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));box.setBackground(GothicDecor.frame(this,CARD,true));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(16);parent.addView(box,params);return box;
     }
     private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}
