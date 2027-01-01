@@ -2,7 +2,7 @@ name: Keybound private preview
 
 # Run trusted workflow code from main and rebuild the exact preview SHA on
 # runners without signing secrets. The signing runner never checks out app code.
-# The only automatic output on GitHub is encrypted to the public recipient below.
+# Signed APKs and screenshots are delivered only to the owner-only private output repository.
 on:
   workflow_run:
     workflows: [Keybound]
@@ -12,10 +12,6 @@ on:
     inputs:
       source_sha:
         description: Full SHA-256 commit of keybound-preview
-        required: true
-        type: string
-      recipient_cert:
-        description: Base64 DER RSA recipient certificate (public certificate only)
         required: true
         type: string
 
@@ -188,6 +184,8 @@ jobs:
           path: unsigned
       - name: Boot Android and exercise Device Support
         shell: bash
+        env:
+          SCREENSHOT_RECIPIENT: 'MIIEPzCCAqegAwIBAgIUcA4jJJ/b9at1ZMiM9DXWXUbuC9AwDQYJKoZIhvcNAQELBQAwLzEtMCsGA1UEAwwkS2V5Ym91bmQgcHJpdmF0ZSBzY3JlZW5zaG90IGRlbGl2ZXJ5MB4XDTI3MDEwMTE5MDkwMFoXDTM2MTIyOTE5MDkwMFowLzEtMCsGA1UEAwwkS2V5Ym91bmQgcHJpdmF0ZSBzY3JlZW5zaG90IGRlbGl2ZXJ5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArd8m70wGRiROP0GdTGOSIKhwNzHxMDnQAIZcgdOXqUygSg9VA2cJFHpxS9BdnMhoS+8Z5kDfPaLPIdIKtkh9V345FFw7ppgr3HGHidKbsIa1i4BbNg2RWW3Ctd2rolIRPsGhPsClA6uvCCxGhrYoqm8e4R0WKDqAQx/lYh0ITrn2GFgKHp1GGGMLPtP3isdD4YDqtQhEHDdjwKk350PlJIwKY40ZiedK9rjcQEtoOWuNGyc1y5NdbAwlpc7k3YlXxXuuETiHy673QMJHam9O5oFE1rVwgNfQer6EUfQhdN2AmcyaHiRuXHx4obCjWafVLQ05hA/TnlsFvtPq4M8SU0hqhoix99nz98R/8ZPEqyliSUPoft/QN8mh1OMHphgxHIp0R2TjoIb+01Z3cFFbPm/txW1RxUpaigH05craKB9Dq+aJ0HxOFCXd0pVeRRWVrsTN4IfJ5BBKArl/LfCVhsPoau40k75GIsVkE/k7IsRLJedvhR3/23X/Ip1h67qFAgMBAAGjUzBRMB0GA1UdDgQWBBSSHkJ4K4dBU5EsAOd8ojs6cdNx5jAfBgNVHSMEGDAWgBSSHkJ4K4dBU5EsAOd8ojs6cdNx5jAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQB4aZ1qY+/E5HaUy+yUpkcG9g3ep5jpJVZEd6ueTFpE6o8ZeudN+s1XL/M7fz4SXJ/61jbfh/mF5WuT3QOz93u0LCr9C9IAGqkQdxoXhLZfQrIlVuFfjU1Ti05IYkD+B8Eh6G4Qdxzz5/Hvn1KwpY27XJF5rrc+jWwZNWXr/z9N4Ob0weA7MoJfPnr3sL2WFTm+w2D2VR32Jm0p+Xv0Z5i6wlsrnSwXunDniykPx1LqL2uv450c42tKRuRqdcmGM0SHnmKbrV0a1jqqK65bpSjrAGpqfAjfqRrfP/tLKHC/EjMZqwaKyWnEvI0gNNG+8Fn4zZ48nm42gHQMUcf/pjZTbwbu//m6BbVH+Xjn2A5hh60drvMQ239eOUmXr/bJW6Gmz2rpZPGE0TSkXf67BvlSgDPSRS9puXgbbMjuoc4AWL9k/W33OEuLHibHglel7lz0swktqEy+4o172f0zaSeyg1EI5kSDMz3OZbJ4hTNeSAV7S1r5+pRsKHeP8AnsYsU='
         run: |
           set -euo pipefail
           sdk="$RUNNER_TEMP/emulator-sdk"
@@ -237,7 +235,42 @@ jobs:
             -dname "CN=Keybound Android smoke test" -keystore "$RUNNER_TEMP/smoke.p12" -storepass smoke-only
           "$sdk/android-15/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:smoke-only \
             --out "$RUNNER_TEMP/smoke.apk" unsigned/keybound-unsigned.apk
-          bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk"
+          printf '%s' "$SCREENSHOT_RECIPIENT" | base64 --decode |
+            openssl x509 -inform DER -out scripts/preview-screenshot-recipient.pem
+          bash scripts/test-android-emulator.sh "$RUNNER_TEMP/smoke.apk" |
+            tee "$RUNNER_TEMP/preview-emulator.log"
+          python3 - "$RUNNER_TEMP/preview-emulator.log" <<'PYTHON'
+          import base64, pathlib, re, sys
+          expected = {"home", "device-support", "rsa-light", "device-filters", "ec-light",
+                      "pq-light", "about", "certificate-wizard", "field-menu", "key-usage", "hardware-key"}
+          output = pathlib.Path("encrypted-screenshots")
+          output.mkdir()
+          seen = set()
+          current = None
+          chunks = []
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              if line.startswith("KB_SCREENSHOT_BEGIN "):
+                  name = line.removeprefix("KB_SCREENSHOT_BEGIN ")
+                  assert current is None and name in expected and name not in seen
+                  current, chunks = name, []
+              elif line.startswith("KB_SCREENSHOT_DATA "):
+                  assert current is not None
+                  chunks.append(line.removeprefix("KB_SCREENSHOT_DATA "))
+              elif line.startswith("KB_SCREENSHOT_END "):
+                  assert current == line.removeprefix("KB_SCREENSHOT_END ")
+                  encrypted = base64.b64decode("".join(chunks), validate=True)
+                  assert 0 < len(encrypted) <= 20 * 1024 * 1024
+                  (output / (current + ".cms")).write_bytes(encrypted)
+                  seen.add(current)
+                  current, chunks = None, []
+          assert current is None and seen == expected, (current, seen)
+          PYTHON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: keybound-encrypted-screenshots
+          path: encrypted-screenshots/*.cms
+          if-no-files-found: error
+          retention-days: 1
 
   sign:
     needs: [authorize, build, emulator, host-tests]
@@ -269,18 +302,6 @@ jobs:
           unzip -q "$dir/build-tools.zip" -d "$dir/tools"
           mv "$dir/tools/android-15" "$sdk/build-tools/35.0.0"
           echo "KEYBOUND_SIGN_TOOLS=$sdk/build-tools/35.0.0" >> "$GITHUB_ENV"
-      - name: Validate preview recipient certificate
-        shell: bash
-        env:
-          RECIPIENT_CERT: ${{ inputs.recipient_cert || 'MIIEJzCCAo+gAwIBAgIUPa3Ct9HL4hB0FaCzb6L5GJTBOvYwDQYJKoZIhvcNAQELBQAwIzEhMB8GA1UEAwwYS2V5Ym91bmQtcHJpdmF0ZS1wcmV2aWV3MB4XDTI2MTIxOTAwMDQ1OVoXDTI3MTIxOTAwMDQ1OVowIzEhMB8GA1UEAwwYS2V5Ym91bmQtcHJpdmF0ZS1wcmV2aWV3MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzSLI4F/Cf86Aw3tKQsTEmATWYFQIlZv5KCbM3e7fM2ozeUn7slPEz9mRBg8/cTjz9GnQyzZ+V4BE+vsClXkm6fqJjlr07nokvvbZcVVgLyNQYI/jr1DthfQDPA3a9FbqeQ4Pu95uGAqGFOLAcSAqk0evrIGj1w6WFeCc2wSF5DKVIHooAJUCacCE3pbbjRVXwKMQFZUvIOFGkuy8d+wg335JeZjDJvNNL85sXJgaX+ocb3lHU7gBcujjhe9eWjpI2148vVenhbK3mw0UW7WjZqzW9eiDAo0T/1OTky3+1LFntc0RWr6fZ36CqJJofofoYVaj4gtrLOogxqfoIx2T14eJ+cx9gOlnC7E5fcrkvHj96xHW+QTKxbPHxR2NBHTb6ZwtLBWWuwGlCOEBG7oclqYywwuKCd2jNqih6Qz9+4sDBTHDFndIztt/mm8A/55lWy1kJvjnNEL5iPI+uhWLh54nMd82MdsoCVO8OT+zZzTOKTrmnBQSN7j13HJcc3t7AgMBAAGjUzBRMB0GA1UdDgQWBBSn7l0BzI4VkSXH3SYN9+wh6PdATzAfBgNVHSMEGDAWgBSn7l0BzI4VkSXH3SYN9+wh6PdATzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQAutO2a1E8677vA0OztURnPUS68UvKwsbxmOaD99Sj+CKZ+QfpRNvCpBbuBKi6i+c0gPDpv0SZatHiVeBrXD2Jbl4VMye1IlmcDQy+l9AU4C0nfj1gjXl7QBfq05z1OuEnqBxk6oTCfyDv68p1MtXVlbRwtd5Ul38Peu1d+vaEflRzFbyqe0Y3IACSFE208X/yrIWiLYF0gzm+grUotvNR1kB3SbIlWYPMWH01IxT/oFw1H/D4dyIjhWBocPutkadh6U1JCnxe1ufGUOiCMFYK+7VxEvwA4iDcY6sk0RXfO2o0/6189hk1omZthnuV2lqRE+qBlh2a1t59tjzcBjHrsez+H2VFNjK+zNH3xYQiFmLnEc6W/RvEIk3fOxHaHCh5Er7TU9RQlMyP0QXkpTf3fsz5fF0Xt3ue+CsA1ZL0h+yGrLV0Ho809KZoZCkolhQLGh7pxaAARSZT5hzLMZP5VyO3wA7Nrh7LXF92vvEcfHt2IefBnOR0kEh0Jzpd0Bvw=' }}
-        run: |
-          set -euo pipefail
-          [[ "$RECIPIENT_CERT" =~ ^[A-Za-z0-9+/=]+$ && ${#RECIPIENT_CERT} -le 8192 ]]
-          printf '%s' "$RECIPIENT_CERT" | base64 --decode > "$RUNNER_TEMP/preview-recipient.der"
-          openssl x509 -inform DER -in "$RUNNER_TEMP/preview-recipient.der" \
-            -out "$RUNNER_TEMP/preview-recipient.pem"
-          openssl x509 -in "$RUNNER_TEMP/preview-recipient.pem" -checkend 60 -noout
-          openssl x509 -in "$RUNNER_TEMP/preview-recipient.pem" -noout -pubkey | openssl rsa -pubin -noout
       - name: Sign and verify original Keybound certificate
         shell: bash
         env:
@@ -317,20 +338,72 @@ jobs:
             exit 1
           fi
           (cd signed && sha256sum Keybound.apk > SHA256SUMS)
-      - name: Encrypt the APK before uploading to the public repository
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: keybound-encrypted-screenshots
+          path: encrypted-screenshots
+      - name: Decode encrypted emulator screenshots
+        shell: bash
+        env:
+          SCREENSHOT_PRIVATE_KEY: ${{ secrets.KEYBOUND_SCREENSHOT_RECIPIENT_KEY }}
+          SCREENSHOT_RECIPIENT: 'MIIEPzCCAqegAwIBAgIUcA4jJJ/b9at1ZMiM9DXWXUbuC9AwDQYJKoZIhvcNAQELBQAwLzEtMCsGA1UEAwwkS2V5Ym91bmQgcHJpdmF0ZSBzY3JlZW5zaG90IGRlbGl2ZXJ5MB4XDTI3MDEwMTE5MDkwMFoXDTM2MTIyOTE5MDkwMFowLzEtMCsGA1UEAwwkS2V5Ym91bmQgcHJpdmF0ZSBzY3JlZW5zaG90IGRlbGl2ZXJ5MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArd8m70wGRiROP0GdTGOSIKhwNzHxMDnQAIZcgdOXqUygSg9VA2cJFHpxS9BdnMhoS+8Z5kDfPaLPIdIKtkh9V345FFw7ppgr3HGHidKbsIa1i4BbNg2RWW3Ctd2rolIRPsGhPsClA6uvCCxGhrYoqm8e4R0WKDqAQx/lYh0ITrn2GFgKHp1GGGMLPtP3isdD4YDqtQhEHDdjwKk350PlJIwKY40ZiedK9rjcQEtoOWuNGyc1y5NdbAwlpc7k3YlXxXuuETiHy673QMJHam9O5oFE1rVwgNfQer6EUfQhdN2AmcyaHiRuXHx4obCjWafVLQ05hA/TnlsFvtPq4M8SU0hqhoix99nz98R/8ZPEqyliSUPoft/QN8mh1OMHphgxHIp0R2TjoIb+01Z3cFFbPm/txW1RxUpaigH05craKB9Dq+aJ0HxOFCXd0pVeRRWVrsTN4IfJ5BBKArl/LfCVhsPoau40k75GIsVkE/k7IsRLJedvhR3/23X/Ip1h67qFAgMBAAGjUzBRMB0GA1UdDgQWBBSSHkJ4K4dBU5EsAOd8ojs6cdNx5jAfBgNVHSMEGDAWgBSSHkJ4K4dBU5EsAOd8ojs6cdNx5jAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQB4aZ1qY+/E5HaUy+yUpkcG9g3ep5jpJVZEd6ueTFpE6o8ZeudN+s1XL/M7fz4SXJ/61jbfh/mF5WuT3QOz93u0LCr9C9IAGqkQdxoXhLZfQrIlVuFfjU1Ti05IYkD+B8Eh6G4Qdxzz5/Hvn1KwpY27XJF5rrc+jWwZNWXr/z9N4Ob0weA7MoJfPnr3sL2WFTm+w2D2VR32Jm0p+Xv0Z5i6wlsrnSwXunDniykPx1LqL2uv450c42tKRuRqdcmGM0SHnmKbrV0a1jqqK65bpSjrAGpqfAjfqRrfP/tLKHC/EjMZqwaKyWnEvI0gNNG+8Fn4zZ48nm42gHQMUcf/pjZTbwbu//m6BbVH+Xjn2A5hh60drvMQ239eOUmXr/bJW6Gmz2rpZPGE0TSkXf67BvlSgDPSRS9puXgbbMjuoc4AWL9k/W33OEuLHibHglel7lz0swktqEy+4o172f0zaSeyg1EI5kSDMz3OZbJ4hTNeSAV7S1r5+pRsKHeP8AnsYsU='
+        run: |
+          set -euo pipefail
+          : "${SCREENSHOT_PRIVATE_KEY:?Missing screenshot-only recipient key}"
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$SCREENSHOT_PRIVATE_KEY" > "$tmp/recipient.key"
+          unset SCREENSHOT_PRIVATE_KEY
+          printf '%s' "$SCREENSHOT_RECIPIENT" | base64 --decode |
+            openssl x509 -inform DER -out "$tmp/recipient.pem"
+          mkdir -p signed/screenshots
+          for name in home device-support rsa-light device-filters ec-light pq-light about certificate-wizard field-menu key-usage hardware-key; do
+            test -f "encrypted-screenshots/$name.cms"
+            openssl cms -decrypt -binary -inform DER -in "encrypted-screenshots/$name.cms"               -recip "$tmp/recipient.pem" -inkey "$tmp/recipient.key" -out "signed/screenshots/$name.png"
+            test "$(head -c8 "signed/screenshots/$name.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a
+          done
+      - name: Deliver verified output to the private repository
         shell: bash
         env:
           SOURCE_SHA: ${{ needs.authorize.outputs.source_sha }}
+          DELIVERY_KEY: ${{ secrets.KEYBOUND_PREVIEW_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          : "${DELIVERY_KEY:?Missing private output repository deploy key}"
+          # Fail closed if the output repository is anonymously visible. The SSH key
+          # is scoped to that repository alone and not to the public source repository.
+          status="$(curl -sS --retry 2 -o /dev/null -w '%{http_code}'             https://api.github.com/repos/dcolascione/keybound-previews)"
+          test "$status" = 404
+          (cd signed && sha256sum --check SHA256SUMS)
           printf '%s\n' "$SOURCE_SHA" > signed/SOURCE_COMMIT
-          tar -C signed -cf - Keybound.apk SHA256SUMS SOURCE_COMMIT |
-            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out Keybound-preview.cms \
-              -recip "$RUNNER_TEMP/preview-recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: keybound-encrypted-preview
-          path: Keybound-preview.cms
-          if-no-files-found: error
-          retention-days: 1
+          printf '%s\n' "$GITHUB_RUN_ID" > signed/CI_RUN_ID
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$DELIVERY_KEY" > "$tmp/deploy"
+          unset DELIVERY_KEY
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$tmp/known_hosts"
+          export GIT_SSH_COMMAND="ssh -F /dev/null -i $tmp/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$tmp/known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=20"
+          remote=git@github.com:dcolascione/keybound-previews.git
+          repo="$tmp/output"
+          git clone --no-tags --single-branch --branch master --depth 1 "$remote" "$repo"
+          git -C "$repo" config user.name 'Keybound CI'
+          git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$repo" config core.hooksPath /dev/null
+          target="builds/$SOURCE_SHA/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$repo/$target"
+          mkdir -p "$repo/$target"
+          cp -a signed/. "$repo/$target/"
+          git -C "$repo" add -- "$target"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/keybound-preview" --jq .object.sha)" == "$SOURCE_SHA" ]]; then
+            rm -rf -- "$repo/latest"
+            mkdir "$repo/latest"
+            cp -a signed/. "$repo/latest/"
+            git -C "$repo" add -- latest
+          fi
+          git -C "$repo" commit -m "Verified Keybound preview $SOURCE_SHA run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git -C "$repo" push origin HEAD:refs/heads/master
+          echo "Private preview delivered: https://github.com/dcolascione/keybound-previews/tree/master/$target"
