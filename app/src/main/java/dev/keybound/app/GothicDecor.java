@@ -1,6 +1,7 @@
 package dev.keybound.app;
 
 import android.app.AlertDialog;
+import android.app.Activity;
 import android.animation.ValueAnimator;
 import android.os.Build;
 import android.os.SystemClock;
@@ -9,6 +10,11 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.view.Surface;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
@@ -19,6 +25,57 @@ final class GothicDecor {
     private static final int GOLD=0xffbc9760, SHADOW=0xff70533c;
     private static final int[] GLASS={0xffa33e46,0xff274f67,0xffb47b39,0xff42645d,0xff694776};
     private GothicDecor(){}
+    private static final Motion MOTION=new Motion();
+    static void resumeMotion(Activity activity){MOTION.start(activity);}
+    static void pauseMotion(Activity activity){MOTION.stop(activity);}
+    /** One foreground-only listener for all glass surfaces; no sensor permission or polling.
+     * Use gravity rather than magnetic heading, since tilt is the intended parallax.
+     * Android's animator-off setting disables both drift and tilt. */
+    private static final class Motion implements SensorEventListener {
+        final java.util.WeakHashMap<Drawable,Boolean> drawn=new java.util.WeakHashMap<>();
+        Activity activity;
+        SensorManager sensors;
+        boolean active,reported;
+        float x,y;
+        void start(Activity owner){
+            if(active&&owner==activity)return;
+            if(activity!=null)stop(activity);
+            activity=owner;active=true;reported=false;x=0;y=0;
+            if(Build.VERSION.SDK_INT>=33&&ValueAnimator.areAnimatorsEnabled()){
+                sensors=owner.getSystemService(SensorManager.class);
+                if(sensors!=null){
+                    Sensor sensor=sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
+                    if(sensor==null)sensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                    if(sensor!=null)sensors.registerListener(this,sensor,SensorManager.SENSOR_DELAY_UI);
+                }
+            }
+            for(Drawable drawable:new java.util.ArrayList<>(drawn.keySet()))
+                if(drawable!=null&&drawable.getCallback()!=null&&drawable.isVisible())drawable.invalidateSelf();
+        }
+        void stop(Activity owner){
+            if(activity!=owner)return;
+            if(sensors!=null)sensors.unregisterListener(this);
+            sensors=null;activity=null;active=false;
+        }
+        @Override public void onSensorChanged(SensorEvent event){
+            if(!active||activity==null||event.values.length<2)return;
+            float gx=event.values[0]/SensorManager.GRAVITY_EARTH,gy=event.values[1]/SensorManager.GRAVITY_EARTH;
+            if(!Float.isFinite(gx)||!Float.isFinite(gy))return;
+            int rotation=activity.getDisplay()==null?Surface.ROTATION_0:activity.getDisplay().getRotation();
+            float tx,ty;
+            switch(rotation){
+                case Surface.ROTATION_90:tx=gy;ty=gx;break;
+                case Surface.ROTATION_180:tx=-gx;ty=gy;break;
+                case Surface.ROTATION_270:tx=-gy;ty=-gx;break;
+                default:tx=gx;ty=-gy;
+            }
+            // Low-pass acceleration and clamp extremes, preserving a small screen-space offset.
+            x+=.15f*(Math.max(-1f,Math.min(1f,tx))-x);
+            y+=.15f*(Math.max(-1f,Math.min(1f,ty))-y);
+            if(!reported){reported=true;Log.i("KeyboundGlass","Orientation lighting sensor active");}
+        }
+        @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}
+    }
     static int dp(Context c,int n){return Math.round(c.getResources().getDisplayMetrics().density*n);}
     static Drawable frame(Context context,int fill,boolean bright){
         return new Frame(context,fill,bright,false);
@@ -67,7 +124,7 @@ final class GothicDecor {
                 pane.lineTo(x+pitch-2,y+cellH-2);pane.close();
                 int paneColor=mix(GLASS[(i+j*2)%GLASS.length],light.hue,.66f);
                 p.setShader(new RadialGradient(mid,y+cellH*.42f,cellH*.58f,
-                    mix(base,paneColor,.40f*light.strength),mix(base,paneColor,.13f*light.strength),Shader.TileMode.CLAMP));
+                    mix(base,paneColor,.46f*light.strength),mix(base,paneColor,.15f*light.strength),Shader.TileMode.CLAMP));
                 c.drawPath(pane,p);p.setShader(null);
                 p.setColor(0xff100f13);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.5f);c.drawPath(pane,p);
                 c.drawLine(mid,y+4,mid,y+cellH-2,p);
@@ -88,7 +145,7 @@ final class GothicDecor {
                 Path petal=new Path();petal.moveTo(x,y-r*.94f);petal.quadTo(x+r*.27f,y-r*.55f,x,y-r*.2f);
                 petal.quadTo(x-r*.27f,y-r*.55f,x,y-r*.94f);petal.close();
                 int color=mix(GLASS[i%GLASS.length],light.hue,.75f);
-                p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(x,y-r,x,y,mix(base,color,.43f*light.strength),mix(base,color,.12f),Shader.TileMode.CLAMP));
+                p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(x,y-r,x,y,mix(base,color,.50f*light.strength),mix(base,color,.12f),Shader.TileMode.CLAMP));
                 c.drawPath(petal,p);p.setShader(null);
                 p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.4f);p.setColor(mix(base,light.hue,.35f*light.strength));c.drawPath(petal,p);c.restore();
             }
@@ -108,6 +165,7 @@ final class GothicDecor {
             uniform float3 tint;
             uniform float strength;
             uniform float phase;
+            uniform float2 tilt;
 
             half4 main(float2 p) {
                 float2 uv = p / size;
@@ -118,8 +176,8 @@ final class GothicDecor {
                     cos(p.y * .041 + sin(p.x * .031) * 1.2)
                         + .42 * cos(p.y * .19 - p.x * .12));
                 n *= .66;
-                float2 lightUV = float2(.47 + .21 * sin(phase * 2.8 - .8),
-                                         .28 + .12 * cos(phase * 2.8));
+                float2 lightUV = float2(.49 + .055 * sin(phase - .8),
+                                         .30 + .035 * cos(phase)) + tilt * float2(.12, .085);
                 float2 delta = (uv - lightUV) * float2(size.x / size.y, 1.0);
                 float dist = length(delta);
                 // Small displacement of the cached leaded-glass artwork.
@@ -134,25 +192,27 @@ final class GothicDecor {
                 float facing = max(0.0, dot(normal, ray));
                 float highlight = pow(facing, 18.0) * falloff;
                 // Curved caustic streaks and broad, tinted spill from the window.
-                float ripple = sin(p.x * .061 + p.y * .021 + n.y * 1.45 + phase * 2.0);
+                float ripple = sin(p.x * .061 + p.y * .021 + n.y * 1.45 + .46 * sin(phase) + tilt.x * .65);
                 float caustic = pow(max(0.0, ripple), 8.0) * falloff;
-                float shafts = pow(max(0.0, cos((uv.x - .46) * 17.0 + uv.y * 2.7)), 12.0);
-                float ambient = .018 + .032 * strength;
+                float shafts = pow(max(0.0, cos((uv.x - lightUV.x) * 17.0 + uv.y * 2.7)), 12.0);
+                float ambient = .024 + .036 * strength;
                 float3 color = mix(float3(original), float3(pane), transmissive * .85);
-                color *= .92 + strength * (.42 * falloff + .16 * facing);
-                color += tint * (ambient + strength * (.075 * falloff + .042 * shafts * falloff));
-                color += tint * transmissive * strength * (.22 * highlight + .085 * caustic);
+                color *= .92 + strength * (.66 * falloff + .22 * facing);
+                color += tint * (ambient + strength * (.09 * falloff + .055 * shafts * falloff));
+                // Concentrate the extra luminosity inside the glass, not on the lead.
+                color += tint * transmissive * strength * (.145 * falloff + .28 * highlight + .11 * caustic);
+                color += float3(1.0, .89, .72) * transmissive * highlight * strength * .055;
                 // Edge vignette leaves text controls unobscured.
                 float vignette = clamp(1.08 - .28 * length((uv - .5) * 1.8), .70, 1.0);
-                return half4(half3(clamp(color * vignette, 0.0, .56)), 1.0);
+                return half4(half3(clamp(color * vignette, 0.0, .63)), 1.0);
             }
             """;
         private final RuntimeShader shader=new RuntimeShader(SOURCE);
         private Bitmap texture;
         private BitmapShader input;
         private final Paint texturePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private boolean reported;
-        void draw(Canvas c,Paint p,float w,float h,Light light,float phase) {
+        private boolean reported,tiltReported;
+        void draw(Canvas c,Paint p,float w,float h,Light light,float phase,float tiltX,float tiltY) {
             int width=Math.max(1,(int)Math.ceil(w)),height=Math.max(1,(int)Math.ceil(h));
             if(texture==null||texture.getWidth()!=width||texture.getHeight()!=height){
                 // At most one dp-resolution cache per drawable; no explicit recycle
@@ -167,13 +227,17 @@ final class GothicDecor {
             shader.setFloatUniform("tint",Color.red(light.hue)/255f,Color.green(light.hue)/255f,Color.blue(light.hue)/255f);
             shader.setFloatUniform("strength",light.strength);
             shader.setFloatUniform("phase",phase);
+            shader.setFloatUniform("tilt",tiltX,tiltY);
             p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);p.setShader(shader);
             try{c.drawRect(0,0,w,h,p);}finally{p.setShader(null);}
             if(!reported){reported=true;Log.i("KeyboundGlass","AGSL lighting rendered on accelerated Canvas");}
+            if(!tiltReported&&(Math.abs(tiltX)>.04f||Math.abs(tiltY)>.04f)){
+                tiltReported=true;Log.i("KeyboundGlass","AGSL orientation lighting applied");
+            }
         }
     }
     private static final class Lighting {
-        private static final long DURATION_MS=2600, FRAME_MS=50;
+        private static final long DURATION_MS=2600, FRAME_MS=83, IDLE_PERIOD_MS=28000;
         private Light from=Light.AMBIENT, target=Light.AMBIENT;
         private long changed=0;
         private GlassShader effect;
@@ -195,14 +259,17 @@ final class GothicDecor {
             if(w<10||h<10)return;
             long now=SystemClock.uptimeMillis();
             if(changed==0)changed=now;
-            float t=ValueAnimator.areAnimatorsEnabled()?progress(now):1f;
+            boolean motion=MOTION.active&&ValueAnimator.areAnimatorsEnabled();
+            float t=motion?progress(now):1f;
             Light light=current(t);
+            float phase=motion?(float)(2*Math.PI*(now%IDLE_PERIOD_MS)/(double)IDLE_PERIOD_MS):0f;
             if(Build.VERSION.SDK_INT>=33&&c.isHardwareAccelerated()&&!failed){
                 try{
                     if(effect==null)effect=new GlassShader();
-                    effect.draw(c,p,w,h,light,t);
+                    effect.draw(c,p,w,h,light,phase,motion?MOTION.x:0f,motion?MOTION.y:0f);
+                    MOTION.drawn.put(owner,Boolean.TRUE);
                     owner.unscheduleSelf(frame);
-                    if(t<1&&owner.isVisible())owner.scheduleSelf(frame,now+FRAME_MS);
+                    if(motion&&owner.isVisible()&&owner.getCallback()!=null)owner.scheduleSelf(frame,now+FRAME_MS);
                     return;
                 }catch(RuntimeException e){
                     // Older or incompatible rendering paths keep the existing static glass.

@@ -17,7 +17,7 @@ public final class MainActivity extends Activity {
     private KeyboundApp app;
     private GothicDecor.Backdrop background;
     private LinearLayout identities,detail;
-    private TextView approvalState,detailTitle,detailState,detailInfo,detailWarning,status;
+    private TextView approvalState,detailTitle,detailState,detailInfo,status;
     private EditText url;
     private CheckBox tls13Only;
     private Button approve,add,create,csr,bundle,importCert,picker,probe,delete,authenticate,markSent,abortCsr,exportCertificate,viewCertificate;
@@ -60,7 +60,6 @@ public final class MainActivity extends Activity {
         add=button(list,"+ Add identity",()->showSubjectDialog(null));
         detail=card(content);detailTitle=text("",22,ACCENT);GothicDecor.heading(detailTitle);detail.addView(detailTitle);
         detailState=text("",14,ACCENT);detail.addView(detailState);
-        detailWarning=text(KeyUse.P256_WARNING,14,0xffffb6a6);detail.addView(detailWarning);
         detailInfo=text("",13,MUTED);detailInfo.setTextIsSelectable(true);detail.addView(detailInfo);
         authenticate=button(detail,"Authenticate for this key…",()->{IdentityRow row=selected();if(row!=null)authenticate(row.authMethod);});
         create=button(detail,"Certificate wizard…",()->{IdentityRow row=selected();if(row==null)return;if(row.hasKey)showSubjectDialog(row);else app.requestApproval(row.alias);});
@@ -187,7 +186,8 @@ public final class MainActivity extends Activity {
             });
         }catch(RuntimeException e){app.showResult("Authentication unavailable: "+KeyboundApp.error(e));}
     }
-    @Override protected void onResume(){super.onResume();if(!app.isBusy())app.run(null,()->{CsrReminders.refresh(app);return null;});}
+    @Override protected void onResume(){super.onResume();GothicDecor.resumeMotion(this);if(!app.isBusy())app.run(null,()->{CsrReminders.refresh(app);return null;});}
+    @Override protected void onPause(){GothicDecor.pauseMotion(this);super.onPause();}
     @Override protected void onDestroy(){
         if(app.listener.get()==update)app.listener.clear();
         if(app.supportListener.get()==updateSupport)app.supportListener.clear();
@@ -221,7 +221,6 @@ public final class MainActivity extends Activity {
         IdentityRow row=selected();background.illuminate(row==null?GothicDecor.Light.AMBIENT:GothicDecor.Light.of(row.stage,row.hardware));detail.setVisibility(row==null?View.GONE:View.VISIBLE);
         if(row!=null){
             detailTitle.setText(row.name);detailState.setText(row.stage);detailInfo.setText(row.details);
-            detailWarning.setVisibility(row.p256?View.VISIBLE:View.GONE);
             authenticate.setVisibility(row.hasKey&&row.authMethod!=0?View.VISIBLE:View.GONE);
             authenticate.setEnabled(!busy);
             create.setText(row.hasKey?"Certificate wizard…":"Finish creating identity…");create.setEnabled(!busy&&app.managed&&!row.hasCsr);
@@ -693,7 +692,6 @@ public final class MainActivity extends Activity {
                 chooseKey.setAllCaps(false);
                 chooseKey.setText(enrollmentKey.label+"  ▾");
                 keyForm.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
-                keyForm.addView(activity.text(KeyUse.P256_WARNING,14,0xffffb6a6));
                 addSectionHeading(activity,keyForm,"Private-key operations");
                 CheckBox sign=new CheckBox(activity);sign.setText("Sign");sign.setChecked(true);sign.setEnabled(false);
                 withInfo(activity,keyForm,sign,"Sign",

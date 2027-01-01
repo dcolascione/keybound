@@ -28,6 +28,8 @@ final class EnrollmentKeyPicker {
         TextView status=new TextView(context);status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(GothicDecor.frieze(context),new LinearLayout.LayoutParams(-1,dp(context,24)));
         panel.addView(status);
+        TextView warning=new TextView(context);warning.setText(KeyUse.P256_WARNING);warning.setTextColor(0xffffb6a6);
+        warning.setTextSize(14);warning.setPadding(0,dp(context,4),0,dp(context,4));panel.addView(warning);
         ListView list=new ListView(context);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         int height=Math.min(dp(context,340),context.getResources().getDisplayMetrics().heightPixels/3);
         panel.addView(list,new LinearLayout.LayoutParams(-1,height));

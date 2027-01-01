@@ -22,9 +22,10 @@ PYXML
 }
 trap 'diagnose "$?" "$LINENO" "$BASH_COMMAND"' ERR
 "${a[@]}" shell wm dismiss-keyguard
-for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+for scale in window_animation_scale transition_animation_scale; do
   "${a[@]}" shell settings put global "$scale" 0
 done
+"${a[@]}" shell settings put global animator_duration_scale 1
 "${a[@]}" install -r "$apk"
 "${a[@]}" shell am force-stop dev.keybound.app
 "${a[@]}" shell am start -W -n dev.keybound.app/.MainActivity
@@ -117,7 +118,22 @@ open_menu_item(){
   return 1
 }
 wait_for_text 'Hardware-bound client identities'
+if grep -qF 'P-256 is broken.' "$tmp/window.xml"; then
+  echo 'P-256 warning leaked outside the key picker' >&2; exit 1
+fi
+# Exercise sensor sampling and shader motion before turning off animations for
+# the remaining deterministic UI assertions. Emulators without a sensor may
+# still exercise the static rendering path.
+if "${a[@]}" emu sensor status | grep -qi 'acceleration'; then
+  "${a[@]}" emu sensor set acceleration 3:7:6 >/dev/null
+  sleep 2
+  "${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass-motion.log"
+  grep -Fq 'Orientation lighting sensor active' "$tmp/glass-motion.log" || { cat "$tmp/glass-motion.log"; exit 1; }
+  grep -Fq 'AGSL orientation lighting applied' "$tmp/glass-motion.log" || { cat "$tmp/glass-motion.log"; exit 1; }
+  echo 'Passed orientation-responsive glass lighting.'
+fi
 screenshot home
+"${a[@]}" shell settings put global animator_duration_scale 0
 if [[ "$("${a[@]}" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
   "${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass.log"
   grep -Fq 'AGSL lighting rendered on accelerated Canvas' "$tmp/glass.log" || { cat "$tmp/glass.log"; exit 1; }
@@ -232,7 +248,33 @@ tap 'TLS server authentication'
 tap Apply
 tap Next
 wait_for_text '2 of 3 · Hardware key'
+if grep -qF 'P-256 is broken.' "$tmp/window.xml"; then
+  echo 'P-256 warning leaked into hardware-key form' >&2; exit 1
+fi
 screenshot hardware-key
+# Picker must carry the warning even if the disposable emulator has no
+# eligible hardware-backed signing profile. Locate the visible key button.
+key_label="$(python3 - "$tmp/window.xml" <<'PYXML'
+import sys, xml.etree.ElementTree as E
+for node in E.parse(sys.argv[1]).iter("node"):
+    if node.get("class")=="android.widget.Button" and (node.get("text") or "").endswith("▾"):
+        label=node.get("text")
+        if " · " in label:
+            print(label)
+            break
+else:
+    sys.exit("Missing key selection button")
+PYXML
+)"
+tap "$key_label"
+wait_for_text 'Choose a signing key'
+wait_for_text 'P-256 is broken.'
+screenshot key-picker
+tap Cancel
+wait_for_text '2 of 3 · Hardware key'
+if grep -qF 'P-256 is broken.' "$tmp/window.xml"; then
+  echo 'P-256 warning leaked after picker dismissal' >&2; exit 1
+fi
 tap Next
 wait_for_text '3 of 3 · Review'
 wait_for_text 'Digital signature, Key encipherment'
