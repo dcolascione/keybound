@@ -243,6 +243,7 @@ jobs:
           import base64, pathlib, re, sys
           expected = {"home", "device-support", "rsa-light", "device-filters", "ec-light",
                       "pq-light", "about", "certificate-wizard", "field-menu", "key-usage", "hardware-key"}
+          optional = {"key-picker"}
           output = pathlib.Path("encrypted-screenshots")
           output.mkdir()
           seen = set()
@@ -251,7 +252,7 @@ jobs:
           for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
               if line.startswith("KB_SCREENSHOT_BEGIN "):
                   name = line.removeprefix("KB_SCREENSHOT_BEGIN ")
-                  assert current is None and name in expected and name not in seen
+                  assert current is None and name in expected | optional and name not in seen
                   current, chunks = name, []
               elif line.startswith("KB_SCREENSHOT_DATA "):
                   assert current is not None
@@ -263,7 +264,7 @@ jobs:
                   (output / (current + ".cms")).write_bytes(encrypted)
                   seen.add(current)
                   current, chunks = None, []
-          assert current is None and seen == expected, (current, seen)
+          assert current is None and expected <= seen <= (expected | optional), (current, seen)
           PYTHON
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -358,7 +359,8 @@ jobs:
           printf '%s' "$SCREENSHOT_RECIPIENT" | base64 --decode |
             openssl x509 -inform DER -out "$tmp/recipient.pem"
           mkdir -p signed/screenshots
-          for name in home device-support rsa-light device-filters ec-light pq-light about certificate-wizard field-menu key-usage hardware-key; do
+          for name in home device-support rsa-light device-filters ec-light pq-light about certificate-wizard field-menu key-usage hardware-key key-picker; do
+            if [[ "$name" == key-picker && ! -f "encrypted-screenshots/$name.cms" ]]; then continue; fi
             test -f "encrypted-screenshots/$name.cms"
             openssl cms -decrypt -binary -inform DER -in "encrypted-screenshots/$name.cms"               -recip "$tmp/recipient.pem" -inkey "$tmp/recipient.key" -out "signed/screenshots/$name.png"
             test "$(head -c8 "signed/screenshots/$name.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a
