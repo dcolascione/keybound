@@ -166,7 +166,6 @@ final class GothicDecor {
             uniform float strength;
             uniform float phase;
             uniform float2 tilt;
-            uniform float decorative;
 
             half4 main(float2 p) {
                 float2 uv = p / size;
@@ -178,11 +177,11 @@ final class GothicDecor {
                         + .42 * cos(p.y * .19 - p.x * .12));
                 n *= .66;
                 float2 lightUV = float2(.49 + .055 * sin(phase - .8),
-                                         mix(.30,.50,decorative) + .035 * cos(phase)) + tilt * float2(.12, .085);
+                                         .30 + .035 * cos(phase)) + tilt * float2(.12, .085);
                 float2 delta = (uv - lightUV) * float2(size.x / size.y, 1.0);
                 float dist = length(delta);
                 // Small displacement of the cached leaded-glass artwork.
-                float2 bend = n * mix(1.6 + 1.2 * strength,.8 + .6 * strength,decorative);
+                float2 bend = n * (1.6 + 1.2 * strength);
                 half3 pane = glass.eval(p + bend).rgb;
                 half3 original = glass.eval(p).rgb;
                 // The dark leadwork remains legible; refraction is strongest in panes.
@@ -205,13 +204,6 @@ final class GothicDecor {
                 color += float3(1.0, .89, .72) * transmissive * highlight * strength * .055;
                 // Edge vignette leaves text controls unobscured.
                 float vignette = clamp(1.08 - .28 * length((uv - .5) * 1.8), .70, 1.0);
-                // Dedicated text-free window: jewel highlights and transmitted light
-                // can be brighter than the backdrop behind a reading field.
-                if(decorative > .5) {
-                    float3 jewel = color * (1.06 + .20 * falloff);
-                    jewel += tint * transmissive * (.065 + .12 * falloff);
-                    return half4(half3(clamp(jewel, 0.0, .94)), 1.0);
-                }
                 return half4(half3(clamp(color * vignette, 0.0, .63)), 1.0);
             }
             """;
@@ -220,16 +212,13 @@ final class GothicDecor {
         private BitmapShader input;
         private final Paint texturePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean reported,tiltReported;
-        private final boolean decorative;
-        GlassShader(boolean decorative){this.decorative=decorative;}
         void draw(Canvas c,Paint p,float w,float h,Light light,float phase,float tiltX,float tiltY) {
             int width=Math.max(1,(int)Math.ceil(w)),height=Math.max(1,(int)Math.ceil(h));
             if(texture==null||texture.getWidth()!=width||texture.getHeight()!=height){
                 // At most one dp-resolution cache per drawable; no explicit recycle
                 // while an asynchronous RenderThread may still reference the image.
                 texture=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-                if(decorative)friezeArt(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
-                else window(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
+                window(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
                 input=new BitmapShader(texture,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                 input.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
                 shader.setInputShader("glass",input);
@@ -238,13 +227,47 @@ final class GothicDecor {
             shader.setFloatUniform("tint",Color.red(light.hue)/255f,Color.green(light.hue)/255f,Color.blue(light.hue)/255f);
             shader.setFloatUniform("strength",light.strength);
             shader.setFloatUniform("phase",phase);
-            shader.setFloatUniform("decorative",decorative?1f:0f);
             shader.setFloatUniform("tilt",tiltX,tiltY);
             p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);p.setShader(shader);
             try{c.drawRect(0,0,w,h,p);}finally{p.setShader(null);}
-            if(!reported){reported=true;Log.i("KeyboundGlass",decorative?"AGSL luminous rose rendered":"AGSL lighting rendered on accelerated Canvas");}
+            if(!reported){reported=true;Log.i("KeyboundGlass","AGSL lighting rendered on accelerated Canvas");}
             if(!tiltReported&&(Math.abs(tiltX)>.04f||Math.abs(tiltY)>.04f)){
-                tiltReported=true;Log.i("KeyboundGlass",decorative?"AGSL rose orientation applied":"AGSL orientation lighting applied");
+                tiltReported=true;Log.i("KeyboundGlass","AGSL orientation lighting applied");
+            }
+        }
+    }
+    /** Hardware-composited transmitted light on immutable jewel artwork. Keep
+     * the full AGSL refraction on the architectural backdrop; extra RuntimeShader
+     * surfaces for small decorative bands can stress emulator render drivers.
+     * A moving spotlight uses the same phase, orientation and algorithm hue. */
+    private static final class RoseLighting {
+        private final Paint artPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        private Bitmap art;
+        private boolean reported,tiltReported;
+        void draw(Canvas c,Paint p,float w,float h,Light light,float phase,float tiltX,float tiltY){
+            int width=Math.max(1,(int)Math.ceil(w)),height=Math.max(1,(int)Math.ceil(h));
+            if(art==null||art.getWidth()!=width||art.getHeight()!=height){
+                art=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+                friezeArt(new Canvas(art),new Paint(Paint.ANTI_ALIAS_FLAG),width,height,new Light(0xff9f8c86,1f));
+            }
+            c.drawBitmap(art,null,new RectF(0,0,w,h),artPaint);
+            float r=Math.min(h/2-2,w/4),cx=w/2+r*(.26f*(float)Math.sin(phase)+.54f*tiltX),
+                cy=h/2+r*(.16f*(float)Math.cos(phase)+.42f*tiltY);
+            int tint=light.hue&0xffffff;
+            p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);
+            // Soft coloured light spans the rose and the adjacent lancets.
+            p.setShader(new RadialGradient(cx,cy,r*2.0f,
+                new int[]{0x74000000|tint,0x30000000|tint,tint},
+                new float[]{0,.43f,1},Shader.TileMode.CLAMP));
+            p.setBlendMode(BlendMode.SCREEN);c.drawRect(0,0,w,h,p);
+            // A second small warm highlight glides within the central window.
+            p.setShader(new RadialGradient(cx,cy,r*.72f,0x66fff1bc,0x00fff1bc,Shader.TileMode.CLAMP));
+            c.save();Path rose=new Path();rose.addCircle(w/2,h/2,r,Path.Direction.CW);c.clipPath(rose);
+            c.drawRect(0,0,w,h,p);c.restore();
+            p.setShader(null);p.setBlendMode(null);
+            if(c.isHardwareAccelerated()&&!reported){reported=true;Log.i("KeyboundGlass","Canvas luminous rose rendered");}
+            if(c.isHardwareAccelerated()&&!tiltReported&&(Math.abs(tiltX)>.04f||Math.abs(tiltY)>.04f)){
+                tiltReported=true;Log.i("KeyboundGlass","Canvas rose orientation applied");
             }
         }
     }
@@ -253,6 +276,7 @@ final class GothicDecor {
         private Light from=Light.AMBIENT, target=Light.AMBIENT;
         private long changed=0;
         private GlassShader effect;
+        private RoseLighting rose;
         private boolean failed;
         private final Runnable frame;
         private final boolean decorative;
@@ -277,9 +301,17 @@ final class GothicDecor {
             float t=motion?progress(now):1f;
             Light light=current(t);
             float phase=motion?(float)(2*Math.PI*(now%IDLE_PERIOD_MS)/(double)IDLE_PERIOD_MS):0f;
+            if(decorative){
+                if(rose==null)rose=new RoseLighting();
+                rose.draw(c,p,w,h,light,phase,motion?MOTION.x:0f,motion?MOTION.y:0f);
+                MOTION.drawn.put(owner,Boolean.TRUE);
+                owner.unscheduleSelf(frame);
+                if(motion&&owner.isVisible()&&owner.getCallback()!=null)owner.scheduleSelf(frame,now+FRAME_MS);
+                return;
+            }
             if(Build.VERSION.SDK_INT>=33&&c.isHardwareAccelerated()&&!failed){
                 try{
-                    if(effect==null)effect=new GlassShader(decorative);
+                    if(effect==null)effect=new GlassShader();
                     effect.draw(c,p,w,h,light,phase,motion?MOTION.x:0f,motion?MOTION.y:0f);
                     MOTION.drawn.put(owner,Boolean.TRUE);
                     owner.unscheduleSelf(frame);
@@ -290,7 +322,7 @@ final class GothicDecor {
                     failed=true;Log.w("KeyboundGlass","AGSL unavailable; using Canvas glass",e);
                 }
             }
-            if(decorative)friezeArt(c,p,w,h,target);else window(c,p,w,h,target);
+            window(c,p,w,h,target);
         }
         Light target(){return target;}
     }
