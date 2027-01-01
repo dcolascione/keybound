@@ -131,13 +131,15 @@ if "${a[@]}" emu sensor status | grep -qi 'acceleration'; then
   "${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass-motion.log"
   grep -Fq 'Orientation lighting sensor active' "$tmp/glass-motion.log" || { cat "$tmp/glass-motion.log"; exit 1; }
   grep -Fq 'AGSL orientation lighting applied' "$tmp/glass-motion.log" || { cat "$tmp/glass-motion.log"; exit 1; }
-  echo 'Passed orientation-responsive glass lighting.'
+  grep -Fq 'AGSL rose orientation applied' "$tmp/glass-motion.log" || { cat "$tmp/glass-motion.log"; exit 1; }
+  echo 'Passed orientation-responsive glass lighting and rose window.'
 fi
 screenshot home
 "${a[@]}" shell settings put global animator_duration_scale 0
 if [[ "$("${a[@]}" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
   "${a[@]}" logcat -d -s KeyboundGlass > "$tmp/glass.log"
   grep -Fq 'AGSL lighting rendered on accelerated Canvas' "$tmp/glass.log" || { cat "$tmp/glass.log"; exit 1; }
+  grep -Fq 'AGSL luminous rose rendered' "$tmp/glass.log" || { cat "$tmp/glass.log"; exit 1; }
   if grep -Fq 'AGSL unavailable' "$tmp/glass.log"; then cat "$tmp/glass.log"; exit 1; fi
 fi
 open_menu_item 'Device Support'

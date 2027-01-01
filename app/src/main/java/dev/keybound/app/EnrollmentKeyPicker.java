@@ -25,10 +25,10 @@ final class EnrollmentKeyPicker {
         LinearLayout panel=new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(context,20),dp(context,6),dp(context,20),dp(context,8));
-        TextView status=new TextView(context);status.setTextColor(KeyboundPalette.TEXT);status.setTextSize(15);status.setPadding(0,dp(context,5),0,dp(context,2));status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
-        panel.addView(GothicDecor.frieze(context),new LinearLayout.LayoutParams(-1,dp(context,24)));
+        TextView status=new TextView(context);status.setTypeface(android.graphics.Typeface.SERIF);status.setTextColor(KeyboundPalette.TEXT);status.setTextSize(15);status.setPadding(0,dp(context,5),0,dp(context,2));status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(GothicDecor.frieze(context),new LinearLayout.LayoutParams(-1,dp(context,44)));
         panel.addView(status);
-        TextView warning=new TextView(context);warning.setText(KeyUse.P256_WARNING);warning.setTextColor(0xffffb6a6);
+        TextView warning=new TextView(context);warning.setText(KeyUse.P256_WARNING);warning.setTypeface(android.graphics.Typeface.SERIF);warning.setTextColor(0xffffb6a6);
         warning.setTextSize(14);warning.setPadding(0,dp(context,4),0,dp(context,4));panel.addView(warning);
         ListView list=new ListView(context);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         int height=Math.min(dp(context,340),context.getResources().getDisplayMetrics().heightPixels/3);

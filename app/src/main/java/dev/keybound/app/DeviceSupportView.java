@@ -51,7 +51,7 @@ final class DeviceSupportView extends LinearLayout {
         title.setPadding(dp(8),dp(8),dp(8),dp(8));
         title.setBackground(GothicDecor.frame(context,KeyboundPalette.OXBLOOD,true));
         addView(title,new LayoutParams(-1,-2));
-        addView(GothicDecor.frieze(context),new LayoutParams(-1,dp(25)));
+        addView(GothicDecor.frieze(context),new LayoutParams(-1,dp(38)));
         LinearLayout intro=new LinearLayout(context);
         intro.setGravity(Gravity.CENTER_VERTICAL);
         status=text("",13,MUTED);
@@ -197,7 +197,7 @@ final class DeviceSupportView extends LinearLayout {
         matchCount.setText(rows.isEmpty()?"":active==0?visible+" profiles":visible+" of "+rows.size()+" profiles");
     }
     private void renderTable(){
-        glass.illuminate(GothicDecor.Light.of(selected[0]!=null?selected[0]:selected[2],null));
+        GothicDecor.Light light=GothicDecor.Light.of(selected[0]!=null?selected[0]:selected[2],null);glass.illuminate(light);GothicDecor.illuminateFriezes(this,light);
         table.removeAllViews();
         TableRow heading=new TableRow(getContext());
         heading.setBackground(GothicDecor.frame(getContext(),KeyboundPalette.OXBLOOD,true));
@@ -211,7 +211,7 @@ final class DeviceSupportView extends LinearLayout {
                 cell.setHorizontallyScrolling(false);
                 cell.setAutoSizeTextTypeUniformWithConfiguration(8,13,1,TypedValue.COMPLEX_UNIT_SP);
             }
-            cell.setTypeface(Typeface.create(i==0?"serif":"sans-serif-condensed",Typeface.BOLD));
+            cell.setTypeface(Typeface.create("serif",Typeface.BOLD));
             cell.setContentDescription("Sort by "+labels[i]+(sort==i?(descending?", descending":", ascending"):""));
             cell.setBackground(ripple());
             cell.setFocusable(true);
@@ -308,7 +308,7 @@ final class DeviceSupportView extends LinearLayout {
     }
     private TextView text(String value,int size,int color){
         TextView view=new TextView(getContext());
-        view.setText(value);view.setTextSize(size);view.setTextColor(color);
+        view.setText(value);view.setTextSize(size);view.setTextColor(color);view.setTypeface(Typeface.SERIF);
         return view;
     }
     private RippleDrawable ripple(){

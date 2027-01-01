@@ -166,6 +166,7 @@ final class GothicDecor {
             uniform float strength;
             uniform float phase;
             uniform float2 tilt;
+            uniform float decorative;
 
             half4 main(float2 p) {
                 float2 uv = p / size;
@@ -177,11 +178,11 @@ final class GothicDecor {
                         + .42 * cos(p.y * .19 - p.x * .12));
                 n *= .66;
                 float2 lightUV = float2(.49 + .055 * sin(phase - .8),
-                                         .30 + .035 * cos(phase)) + tilt * float2(.12, .085);
+                                         mix(.30,.50,decorative) + .035 * cos(phase)) + tilt * float2(.12, .085);
                 float2 delta = (uv - lightUV) * float2(size.x / size.y, 1.0);
                 float dist = length(delta);
                 // Small displacement of the cached leaded-glass artwork.
-                float2 bend = n * (1.6 + 1.2 * strength);
+                float2 bend = n * mix(1.6 + 1.2 * strength,.8 + .6 * strength,decorative);
                 half3 pane = glass.eval(p + bend).rgb;
                 half3 original = glass.eval(p).rgb;
                 // The dark leadwork remains legible; refraction is strongest in panes.
@@ -204,6 +205,13 @@ final class GothicDecor {
                 color += float3(1.0, .89, .72) * transmissive * highlight * strength * .055;
                 // Edge vignette leaves text controls unobscured.
                 float vignette = clamp(1.08 - .28 * length((uv - .5) * 1.8), .70, 1.0);
+                // Dedicated text-free window: jewel highlights and transmitted light
+                // can be brighter than the backdrop behind a reading field.
+                if(decorative > .5) {
+                    float3 jewel = color * (1.06 + .20 * falloff);
+                    jewel += tint * transmissive * (.065 + .12 * falloff);
+                    return half4(half3(clamp(jewel, 0.0, .94)), 1.0);
+                }
                 return half4(half3(clamp(color * vignette, 0.0, .63)), 1.0);
             }
             """;
@@ -212,13 +220,16 @@ final class GothicDecor {
         private BitmapShader input;
         private final Paint texturePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean reported,tiltReported;
+        private final boolean decorative;
+        GlassShader(boolean decorative){this.decorative=decorative;}
         void draw(Canvas c,Paint p,float w,float h,Light light,float phase,float tiltX,float tiltY) {
             int width=Math.max(1,(int)Math.ceil(w)),height=Math.max(1,(int)Math.ceil(h));
             if(texture==null||texture.getWidth()!=width||texture.getHeight()!=height){
                 // At most one dp-resolution cache per drawable; no explicit recycle
                 // while an asynchronous RenderThread may still reference the image.
                 texture=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-                window(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
+                if(decorative)friezeArt(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
+                else window(new Canvas(texture),texturePaint,width,height,new Light(0xff9f8c86,1f));
                 input=new BitmapShader(texture,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                 input.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
                 shader.setInputShader("glass",input);
@@ -227,12 +238,13 @@ final class GothicDecor {
             shader.setFloatUniform("tint",Color.red(light.hue)/255f,Color.green(light.hue)/255f,Color.blue(light.hue)/255f);
             shader.setFloatUniform("strength",light.strength);
             shader.setFloatUniform("phase",phase);
+            shader.setFloatUniform("decorative",decorative?1f:0f);
             shader.setFloatUniform("tilt",tiltX,tiltY);
             p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);p.setShader(shader);
             try{c.drawRect(0,0,w,h,p);}finally{p.setShader(null);}
-            if(!reported){reported=true;Log.i("KeyboundGlass","AGSL lighting rendered on accelerated Canvas");}
+            if(!reported){reported=true;Log.i("KeyboundGlass",decorative?"AGSL luminous rose rendered":"AGSL lighting rendered on accelerated Canvas");}
             if(!tiltReported&&(Math.abs(tiltX)>.04f||Math.abs(tiltY)>.04f)){
-                tiltReported=true;Log.i("KeyboundGlass","AGSL orientation lighting applied");
+                tiltReported=true;Log.i("KeyboundGlass",decorative?"AGSL rose orientation applied":"AGSL orientation lighting applied");
             }
         }
     }
@@ -243,7 +255,9 @@ final class GothicDecor {
         private GlassShader effect;
         private boolean failed;
         private final Runnable frame;
-        Lighting(Drawable owner){frame=owner::invalidateSelf;}
+        private final boolean decorative;
+        Lighting(Drawable owner){this(owner,false);}
+        Lighting(Drawable owner,boolean decorative){frame=owner::invalidateSelf;this.decorative=decorative;}
         private float progress(long now){return Math.min(1f,Math.max(0f,(now-changed)/(float)DURATION_MS));}
         private Light current(float t){
             float eased=t*t*(3-2*t);
@@ -265,7 +279,7 @@ final class GothicDecor {
             float phase=motion?(float)(2*Math.PI*(now%IDLE_PERIOD_MS)/(double)IDLE_PERIOD_MS):0f;
             if(Build.VERSION.SDK_INT>=33&&c.isHardwareAccelerated()&&!failed){
                 try{
-                    if(effect==null)effect=new GlassShader();
+                    if(effect==null)effect=new GlassShader(decorative);
                     effect.draw(c,p,w,h,light,phase,motion?MOTION.x:0f,motion?MOTION.y:0f);
                     MOTION.drawn.put(owner,Boolean.TRUE);
                     owner.unscheduleSelf(frame);
@@ -276,7 +290,7 @@ final class GothicDecor {
                     failed=true;Log.w("KeyboundGlass","AGSL unavailable; using Canvas glass",e);
                 }
             }
-            window(c,p,w,h,target);
+            if(decorative)friezeArt(c,p,w,h,target);else window(c,p,w,h,target);
         }
         Light target(){return target;}
     }
@@ -316,6 +330,7 @@ final class GothicDecor {
         Drawable bg=dialog.getWindow().getDecorView().getBackground();
         if(bg instanceof InsetDrawable)bg=((InsetDrawable)bg).getDrawable();
         if(bg instanceof Frame)((Frame)bg).illuminate(light);
+        illuminateFriezes(dialog.getWindow().getDecorView(),light);
     }
     static Drawable card(Context c,int fill,boolean bright){
         return frame(c,(fill&0xffffff)|0xfa000000,bright);
@@ -403,54 +418,94 @@ final class GothicDecor {
     private static void diamond(Canvas c,Paint p,float x,float y,float r){
         Path d=new Path();d.moveTo(x,y-r);d.lineTo(x+r,y);d.lineTo(x,y+r);d.lineTo(x-r,y);d.close();c.drawPath(d,p);
     }
-    /** The rose-and-lancet frieze is purely decorative; it adds no accessibility nodes. */
-    static View frieze(Context context){
-        View v=new View(context){
-            private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c){
-                float u=getResources().getDisplayMetrics().density,w=getWidth()/u,h=getHeight()/u;
-                if(w<12||h<4)return;
-                c.save();c.scale(u,u);
-                p.setColor(KeyboundPalette.OXBLOOD);p.setStyle(Paint.Style.FILL);c.drawRect(0,0,w,h,p);
-                float pitch=Math.max(12,h*.55f);
-                int count=Math.max(1,(int)(w/pitch));
-                float cell=w/count;
-                for(int i=0;i<count;i++){
-                    float x=i*cell,mid=x+cell/2;
-                    Path arch=new Path();arch.moveTo(x+1,h-3);arch.lineTo(x+1,h*.53f);
-                    arch.quadTo(x+1,h*.28f,mid,3);arch.quadTo(x+cell-1,h*.28f,x+cell-1,h*.53f);
-                    arch.lineTo(x+cell-1,h-3);arch.close();
-                    p.setStyle(Paint.Style.FILL);int pane=GLASS[i%GLASS.length];
-                    p.setShader(new LinearGradient(mid,1,mid,h,
-                        mix(pane,0xffffe4a0,.34f),mix(pane,0xff1d1016,.18f),Shader.TileMode.CLAMP));
-                    c.drawPath(arch,p);p.setShader(null);
-                    p.setColor(0xff21191b);p.setStrokeWidth(1.6f);p.setStyle(Paint.Style.STROKE);c.drawPath(arch,p);
-                    c.drawLine(mid,4,mid,h-3,p);
-                    p.setColor(GOLD);p.setStrokeWidth(.85f);c.drawPath(arch,p);
-                    if(h>=20){
-                        // Small lancet quatrefoils near the crown, away from UI text.
-                        p.setStyle(Paint.Style.FILL);p.setColor(HIGHLIGHT);
-                        diamond(c,p,mid,h*.49f,Math.min(2.2f,cell*.12f));
-                    }
-                }
-                if(h>=24){
-                    float r=Math.min(h/2-2,w/5),x=w/2,y=h/2;
-                    p.setStyle(Paint.Style.FILL);p.setColor(0xff1d1518);c.drawCircle(x,y,r+1,p);
-                    p.setColor(GOLD);c.drawCircle(x,y,r,p);
-                    p.setColor(0xff24171d);c.drawCircle(x,y,r-1.3f,p);
-                    for(int i=0;i<8;i++){
-                        c.save();c.rotate(i*45,x,y);
-                        p.setColor(GLASS[i%GLASS.length]);c.drawOval(x-r*.22f,y-r*.79f,x+r*.22f,y-r*.19f,p);
-                        p.setStyle(Paint.Style.STROKE);p.setColor(GOLD);p.setStrokeWidth(.7f);c.drawOval(x-r*.22f,y-r*.79f,x+r*.22f,y-r*.19f,p);p.setStyle(Paint.Style.FILL);
-                        c.restore();
-                    }
-                    p.setColor(KeyboundPalette.BRASS);diamond(c,p,x,y,r*.22f);
-                }
-                p.setStyle(Paint.Style.STROKE);p.setColor(GOLD);p.setStrokeWidth(1);
-                c.drawLine(0,.5f,w,.5f,p);c.drawLine(0,h-.5f,w,h-.5f,p);c.restore();
+    /** A dedicated, un-veiled rose window: luminous jewel panes in an ornate
+     * stone-like frame. The narrow divider uses the same tracery without motion. */
+    private static void friezeArt(Canvas c,Paint p,float w,float h,Light light){
+        if(w<12||h<4)return;
+        p.setShader(null);p.setStyle(Paint.Style.FILL);p.setColor(0xff190f18);c.drawRect(0,0,w,h,p);
+        float pitch=Math.max(12,h*.55f);
+        int count=Math.max(1,(int)(w/pitch));float cell=w/count;
+        for(int i=0;i<count;i++){
+            float x=i*cell,mid=x+cell/2;
+            Path arch=new Path();arch.moveTo(x+1,h-3);arch.lineTo(x+1,h*.53f);
+            arch.quadTo(x+1,h*.28f,mid,3);arch.quadTo(x+cell-1,h*.28f,x+cell-1,h*.53f);
+            arch.lineTo(x+cell-1,h-3);arch.close();
+            p.setStyle(Paint.Style.FILL);int pane=mix(GLASS[i%GLASS.length],light.hue,.16f);
+            p.setShader(new LinearGradient(mid,2,mid,h,
+                mix(pane,0xffffe4a0,.42f),mix(pane,0xff1d1016,.10f),Shader.TileMode.CLAMP));
+            c.drawPath(arch,p);p.setShader(null);
+            p.setColor(0xff20131a);p.setStrokeWidth(1.5f);p.setStyle(Paint.Style.STROKE);c.drawPath(arch,p);
+            c.drawLine(mid,4,mid,h-3,p);
+            p.setColor(GOLD);p.setStrokeWidth(.75f);c.drawPath(arch,p);
+            if(h>=20){
+                p.setStyle(Paint.Style.FILL);p.setColor(HIGHLIGHT);
+                diamond(c,p,mid,h*.49f,Math.min(2.2f,cell*.12f));
             }
-        };
+        }
+        if(h>=24){
+            float r=Math.min(h/2-2,w/4),x=w/2,y=h/2;
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new RadialGradient(x,y,r*1.35f,0xffe3aa72,0x00190f18,Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,r*1.35f,p);p.setShader(null);
+            p.setColor(0xff1d1018);c.drawCircle(x,y,r+1.4f,p);
+            p.setColor(HIGHLIGHT);c.drawCircle(x,y,r,p);
+            p.setColor(0xff28121c);c.drawCircle(x,y,r-1.4f,p);
+            // Twelve broad petal-shaped panes and a ring of small jewel panes.
+            for(int i=0;i<12;i++){
+                c.save();c.rotate(i*30,x,y);
+                int glass=mix(GLASS[(i+1)%GLASS.length],light.hue,.14f);
+                Path petal=new Path();petal.moveTo(x,y-r*.87f);
+                petal.quadTo(x+r*.22f,y-r*.66f,x+r*.115f,y-r*.45f);
+                petal.quadTo(x+r*.08f,y-r*.32f,x,y-r*.24f);
+                petal.quadTo(x-r*.08f,y-r*.32f,x-r*.115f,y-r*.45f);
+                petal.quadTo(x-r*.22f,y-r*.66f,x,y-r*.87f);petal.close();
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(new RadialGradient(x,y-r*.56f,r*.40f,
+                    mix(glass,0xffffefbc,.57f),mix(glass,0xff351425,.08f),Shader.TileMode.CLAMP));
+                c.drawPath(petal,p);p.setShader(null);
+                p.setStyle(Paint.Style.STROKE);p.setColor(0xff27151c);p.setStrokeWidth(1f);c.drawPath(petal,p);
+                p.setColor(GOLD);p.setStrokeWidth(.55f);c.drawPath(petal,p);
+                p.setStyle(Paint.Style.FILL);p.setColor(mix(glass,0xffffefbc,.40f));
+                diamond(c,p,x,y-r*.91f,Math.max(.9f,r*.065f));
+                c.restore();
+            }
+            p.setStyle(Paint.Style.STROKE);p.setColor(HIGHLIGHT);p.setStrokeWidth(.65f);
+            c.drawCircle(x,y,r*.93f,p);c.drawCircle(x,y,r*.24f,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(0xff40212a);c.drawCircle(x,y,r*.22f,p);
+            p.setShader(new RadialGradient(x,y,r*.20f,0xfffff5c9,0xffe78239,Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,r*.17f,p);p.setShader(null);
+        }
+        p.setStyle(Paint.Style.STROKE);p.setColor(HIGHLIGHT);p.setStrokeWidth(1);
+        c.drawLine(0,.5f,w,.5f,p);c.drawLine(0,h-.5f,w,h-.5f,p);
+        p.setStyle(Paint.Style.FILL);
+    }
+    private static final class Frieze extends Drawable {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float u;
+        private final Lighting lighting=new Lighting(this,true);
+        Frieze(Context c){u=c.getResources().getDisplayMetrics().density;}
+        void illuminate(Light light){lighting.illuminate(this,light);}
+        @Override public void draw(Canvas c){
+            Rect b=getBounds();float w=b.width()/u,h=b.height()/u;
+            if(w<=0||h<=0)return;
+            c.save();c.translate(b.left,b.top);c.scale(u,u);
+            if(h>=24)lighting.draw(this,c,paint,w,h);
+            else friezeArt(c,paint,w,h,lighting.target());
+            c.restore();
+        }
+        @Override public void setAlpha(int a){paint.setAlpha(a);}
+        @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
+        @Override public int getOpacity(){return PixelFormat.OPAQUE;}
+    }
+    static View frieze(Context context){
+        View v=new View(context);
+        v.setBackground(new Frieze(context));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return v;
+    }
+    static void illuminateFriezes(View view,Light light){
+        if(view.getBackground() instanceof Frieze f)f.illuminate(light);
+        if(view instanceof android.view.ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++)illuminateFriezes(group.getChildAt(i),light);
     }
     static void heading(TextView view){
         view.setTypeface(Typeface.SERIF,Typeface.BOLD);
@@ -458,7 +513,7 @@ final class GothicDecor {
         view.setShadowLayer(dp(view.getContext(),1),0,dp(view.getContext(),1),0xff10090d);
     }
     /** Blackletter-inspired display face, restricted to titles; body copy uses the
-     * system sans face, so aliases, error details and form values stay unambiguous. */
+     * book serif, so aliases, error details and form values stay unambiguous. */
     static void displayHeading(TextView view){
         heading(view);
         try{
@@ -481,6 +536,7 @@ final class GothicDecor {
             Button button=dialog.getButton(which);
             if(button!=null){
                 button.setAllCaps(false);
+                button.setTypeface(Typeface.SERIF,Typeface.BOLD);
                 button.setBackground(new InsetDrawable(key(context,KeyboundPalette.OXBLOOD,true),dp(context,2)));
                 button.setPadding(dp(context,10),button.getPaddingTop(),dp(context,10),button.getPaddingBottom());
                 button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffc5aca4,KeyboundPalette.BRASS}));

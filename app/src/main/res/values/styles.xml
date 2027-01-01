@@ -1,6 +1,6 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">serif</item>
         <item name="android:colorAccent">#FFDFA2</item>
         <item name="android:colorBackground">#1A1218</item>
         <item name="android:colorForeground">#FFF3E2</item>
@@ -35,7 +35,7 @@
     </style>
 
     <style name="KeyboundDialog" parent="android:style/Theme.Material.Dialog.Alert">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">serif</item>
         <item name="android:colorAccent">#FFDFA2</item>
         <item name="android:colorBackground">#241A20</item>
         <item name="android:colorForeground">#FFF3E2</item>

@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
     private static final int BG=KeyboundPalette.INK,CARD=KeyboundPalette.PANEL,TEXT=KeyboundPalette.TEXT,MUTED=KeyboundPalette.MUTED,ACCENT=KeyboundPalette.BRASS;
     private KeyboundApp app;
     private GothicDecor.Backdrop background;
+    private View homeFrieze;
     private LinearLayout identities,detail;
     private TextView approvalState,detailTitle,detailState,detailInfo,status;
     private EditText url;
@@ -53,7 +54,7 @@ public final class MainActivity extends Activity {
             }return true;});popup.show();
         });
         masthead.addView(text("Hardware-bound client identities",15,MUTED));
-        content.addView(GothicDecor.frieze(this),new LinearLayout.LayoutParams(-1,dp(42)));
+        homeFrieze=GothicDecor.frieze(this);content.addView(homeFrieze,new LinearLayout.LayoutParams(-1,dp(70)));
         LinearLayout authorization=card(content);approvalState=text("Checking Android approval…",14,ACCENT);authorization.addView(approvalState);
         approve=button(authorization,"Approve Keybound in Android",()->app.requestApproval(null));
         LinearLayout list=card(content);TextView identityHeading=text("Identities",23,ACCENT);GothicDecor.heading(identityHeading);list.addView(identityHeading);
@@ -220,7 +221,7 @@ public final class MainActivity extends Activity {
             item.setOnClickListener(v->{app.selectedAlias=row.alias;render();});
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);identities.addView(item,lp);
         }
-        IdentityRow row=selected();background.illuminate(row==null?GothicDecor.Light.AMBIENT:GothicDecor.Light.of(row.stage,row.hardware));detail.setVisibility(row==null?View.GONE:View.VISIBLE);
+        IdentityRow row=selected();GothicDecor.Light light=row==null?GothicDecor.Light.AMBIENT:GothicDecor.Light.of(row.stage,row.hardware);background.illuminate(light);GothicDecor.illuminateFriezes(homeFrieze,light);detail.setVisibility(row==null?View.GONE:View.VISIBLE);
         if(row!=null){
             detailTitle.setText(row.name);detailState.setText(row.stage);detailInfo.setText(row.details);
             authenticate.setVisibility(row.hasKey&&row.authMethod!=0?View.VISIBLE:View.GONE);
@@ -645,7 +646,7 @@ public final class MainActivity extends Activity {
             LinearLayout crown=new LinearLayout(activity);crown.setOrientation(LinearLayout.VERTICAL);
             crown.setBackground(GothicDecor.frame(activity,KeyboundPalette.OXBLOOD,true));
             record.addView(crown,new LinearLayout.LayoutParams(-1,-2));
-            crown.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(50)));
+            crown.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(60)));
             folio.setPadding(activity.dp(8),0,activity.dp(8),activity.dp(8));
             crown.addView(folio,new LinearLayout.LayoutParams(-1,-2));
             TextView issueHeading=activity.text("Issue as",17,BRASS);GothicDecor.heading(issueHeading);
@@ -695,7 +696,7 @@ public final class MainActivity extends Activity {
                 chooseKey.setText(enrollmentKey.label+"  ▾");
                 keyForm.addView(chooseKey,new LinearLayout.LayoutParams(-1,-2));
                 addSectionHeading(activity,keyForm,"Private-key operations");
-                CheckBox sign=new CheckBox(activity);sign.setText("Sign");sign.setChecked(true);sign.setEnabled(false);
+                CheckBox sign=new CheckBox(activity);sign.setText("Sign");sign.setChecked(true);sign.setEnabled(false);sign.setTextColor(MUTED);
                 withInfo(activity,keyForm,sign,"Sign",
                     "Required to create certificate requests and authenticate as a TLS client. Keybound identity keys are not authorized to decrypt.");
                 LinearLayout rsaControl=panel(activity,keyForm,0);
@@ -935,9 +936,9 @@ public final class MainActivity extends Activity {
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(16),dp(16),dp(16));box.setBackground(GothicDecor.card(this,CARD,true));
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(16);parent.addView(box,params);return box;
     }
-    private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}
+    private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTypeface(Typeface.SERIF);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}
     private EditText input(LinearLayout parent,String label,String value,int id){
-        TextView caption=text(label,14,MUTED);caption.setPadding(0,dp(12),0,dp(3));parent.addView(caption);EditText input=new AutoCompleteTextView(this);input.setId(id);input.setText(value);input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setTextSize(16);input.setSingleLine(true);
+        TextView caption=text(label,14,MUTED);caption.setPadding(0,dp(12),0,dp(3));parent.addView(caption);EditText input=new AutoCompleteTextView(this);input.setId(id);input.setText(value);input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setTextSize(16);input.setTypeface(Typeface.MONOSPACE);input.setSingleLine(true);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);parent.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
     }
     private Button button(LinearLayout parent,String label,Runnable action){
