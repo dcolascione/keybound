@@ -377,8 +377,22 @@ jobs:
           : "${DELIVERY_KEY:?Missing private output repository deploy key}"
           # Fail closed if the output repository is anonymously visible. The SSH key
           # is scoped to that repository alone and not to the public source repository.
-          status="$(curl -sS --retry 2 -o /dev/null -w '%{http_code}'             https://api.github.com/repos/dcolascione/keybound-previews)"
-          test "$status" = 404
+          # Independently check both anonymous GitHub surfaces. GitHub API's
+          # shared runner IP can hit anonymous rate limits; the normal repository
+          # page still returns 404 for a private repo. Neither surface may show
+          # public access or redirect. At least one must return an actual 404.
+          verify_private() {
+            local api web
+            api="$(curl -sS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/repos/dcolascione/keybound-previews)" || return 1
+            web="$(curl -sS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' https://github.com/dcolascione/keybound-previews)" || return 1
+            printf 'Anonymous visibility checks: API HTTP %s; repository page HTTP %s\n' "$api" "$web"
+            if [[ "$api" == 404 && "$web" =~ ^(404|403|429)$ ]] || [[ "$web" == 404 && "$api" =~ ^(404|403|429)$ ]]; then
+              return 0
+            fi
+            echo '::error::Cannot verify private output repository; refusing to deliver.'
+            return 1
+          }
+          verify_private
           (cd signed && sha256sum --check SHA256SUMS)
           printf '%s\n' "$SOURCE_SHA" > signed/SOURCE_COMMIT
           printf '%s\n' "$GITHUB_RUN_ID" > signed/CI_RUN_ID
@@ -407,5 +421,6 @@ jobs:
             git -C "$repo" add -- latest
           fi
           git -C "$repo" commit -m "Verified Keybound preview $SOURCE_SHA run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          verify_private
           git -C "$repo" push origin HEAD:refs/heads/master
           echo "Private preview delivered: https://github.com/dcolascione/keybound-previews/tree/master/$target"
