@@ -22,7 +22,7 @@ import android.widget.TextView;
 /** Original architectural ornament: brass tracery, pointed arches, leaded glass.
  * Decoration is drawn in the margins, never on top of text or interactive content. */
 final class GothicDecor {
-    private static final int GOLD=0xffbc9760, SHADOW=0xff70533c;
+    private static final int GOLD=0xffe6bc77, SHADOW=0xff785130, HIGHLIGHT=0xffffdf9e;
     private static final int[] GLASS={0xffa33e46,0xff274f67,0xffb47b39,0xff42645d,0xff694776};
     private GothicDecor(){}
     private static final Motion MOTION=new Motion();
@@ -280,14 +280,33 @@ final class GothicDecor {
         }
         Light target(){return target;}
     }
+    /** Smoked, dark glass behind copy, with a bright uninterrupted strip of glass
+     * at each margin. The quiet central field is independent of shader phase/tilt.
+     * This is painted after refraction, so moving caustics cannot wash out text. */
+    private static void readingVeil(Canvas c,Paint p,float w,float h,float border){
+        if(w<=0||h<=0)return;
+        float margin=Math.min(border,w*.045f), fade=Math.min(14,w*.055f);
+        float a=margin/w,b=(margin+fade)/w;
+        int matte=0xdf1c141a; // even at max shader output, quiet field is dark.
+        p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);
+        p.setShader(new LinearGradient(0,0,w,0,
+            new int[]{0x001c141a,0x001c141a,matte,matte,0x001c141a,0x001c141a},
+            new float[]{0,a,b,1-b,1-a,1},Shader.TileMode.CLAMP));
+        c.drawRect(0,0,w,h,p);p.setShader(null);
+    }
     static final class Backdrop extends Drawable {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float unit;
+        private final boolean quiet;
         private final Lighting lighting=new Lighting(this);
-        Backdrop(Context c){unit=c.getResources().getDisplayMetrics().density;}
+        Backdrop(Context c){this(c,true);}
+        Backdrop(Context c,boolean quiet){unit=c.getResources().getDisplayMetrics().density;this.quiet=quiet;}
         void illuminate(Light value){lighting.illuminate(this,value);}
         @Override public void draw(Canvas canvas){Rect b=getBounds();canvas.save();canvas.translate(b.left,b.top);canvas.scale(unit,unit);
-            lighting.draw(this,canvas,paint,b.width()/unit,b.height()/unit);canvas.restore();}
+            float w=b.width()/unit,h=b.height()/unit;
+            lighting.draw(this,canvas,paint,w,h);
+            if(quiet)readingVeil(canvas,paint,w,h,5);
+            canvas.restore();}
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
         @Override public int getOpacity(){return PixelFormat.OPAQUE;}
@@ -299,7 +318,7 @@ final class GothicDecor {
         if(bg instanceof Frame)((Frame)bg).illuminate(light);
     }
     static Drawable card(Context c,int fill,boolean bright){
-        return frame(c,(fill&0xffffff)|0xd9000000,bright);
+        return frame(c,(fill&0xffffff)|0xfa000000,bright);
     }
     private static final class Frame extends Drawable {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -314,7 +333,15 @@ final class GothicDecor {
             if(w<=0||h<=0)return;
             c.save();c.translate(b.left,b.top);c.scale(u,u);
             p.setStyle(Paint.Style.FILL);p.setColor(fill);c.drawRect(0,0,w,h,p);
-            if(glassBorder)lighting.draw(this,c,p,w,h);
+            if(glassBorder){
+                lighting.draw(this,c,p,w,h);
+                readingVeil(c,p,w,h,5);
+            }
+            // Beveled brass against an ink-dark substrate, not a flat Material edge.
+            if(w>20&&h>20){
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);
+                p.setColor(0xff100c11);c.drawRect(2,2,w-2,h-2,p);
+            }
             Light light=lighting.target();
             if(w>12&&h>12){
                 if(glassBorder){
@@ -332,22 +359,40 @@ final class GothicDecor {
                 }
                 p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);p.setColor(bright?GOLD:SHADOW);
                 c.drawRect(.5f,.5f,w-.5f,h-.5f,p);
-                p.setColor(bright?SHADOW:0xff483731);
+                p.setColor(bright?HIGHLIGHT:0xff5e4432);
                 float inner=glassBorder?6:3;
                 if(w>inner*2&&h>inner*2)c.drawRect(inner,inner,w-inner,h-inner,p);
-                float span=Math.min(14,Math.min(w,h)/3);
+                float span=Math.min(glassBorder?18:13,Math.min(w,h)/3);
                 for(int sx:new int[]{-1,1})for(int sy:new int[]{-1,1}){
                     c.save();c.translate(sx==1?0:w,sy==1?0:h);c.scale(sx,sy);
-                    p.setStyle(Paint.Style.FILL);p.setColor(bright?GLASS[(sx+sy+4)%GLASS.length]:0xff604046);
+                    p.setStyle(Paint.Style.FILL);p.setColor(bright?mix(GLASS[(sx+sy+4)%GLASS.length],0xff7e4a28,.35f):0xff604046);
                     Path glass=new Path();glass.moveTo(1,1);glass.lineTo(span,1);glass.quadTo(5,5,1,span);glass.close();
                     c.drawPath(glass,p);
-                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.9f);p.setColor(bright?GOLD:SHADOW);
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);p.setColor(bright?GOLD:SHADOW);
                     c.drawPath(glass,p);
                     Path curl=new Path();curl.moveTo(3,span);curl.quadTo(9,span*.6f,span,3);c.drawPath(curl,p);
+                    // A stylized three-leaf finial engraved into each corner.
+                    if(span>=10){
+                        p.setColor(HIGHLIGHT);p.setStrokeWidth(.7f);
+                        Path fleur=new Path();fleur.moveTo(3,3);fleur.quadTo(7,2,7,6);
+                        fleur.quadTo(10,5,span-1,3);
+                        fleur.moveTo(3,3);fleur.quadTo(2,7,6,7);
+                        fleur.quadTo(5,10,3,span-1);
+                        c.drawPath(fleur,p);
+                        p.setStyle(Paint.Style.FILL);diamond(c,p,4,4,1.6f);
+                    }
                     c.restore();
                 }
                 p.setStyle(Paint.Style.FILL);p.setColor(bright?GOLD:SHADOW);
-                diamond(c,p,w/2,3,2.2f);diamond(c,p,w/2,h-3,2.2f);
+                diamond(c,p,w/2,3,2.7f);diamond(c,p,w/2,h-3,2.7f);
+                if(bright&&w>90){
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.7f);p.setColor(GOLD);
+                    for(float yy:new float[]{4,h-4}) {
+                        c.drawLine(w/2-15,yy,w/2-5,yy,p);
+                        c.drawLine(w/2+5,yy,w/2+15,yy,p);
+                    }
+                    p.setStyle(Paint.Style.FILL);diamond(c,p,w/2-18,4,1.3f);diamond(c,p,w/2+18,4,1.3f);
+                }
             }
             c.restore();
         }
@@ -375,10 +420,18 @@ final class GothicDecor {
                     Path arch=new Path();arch.moveTo(x+1,h-3);arch.lineTo(x+1,h*.53f);
                     arch.quadTo(x+1,h*.28f,mid,3);arch.quadTo(x+cell-1,h*.28f,x+cell-1,h*.53f);
                     arch.lineTo(x+cell-1,h-3);arch.close();
-                    p.setStyle(Paint.Style.FILL);p.setColor(GLASS[i%GLASS.length]);c.drawPath(arch,p);
+                    p.setStyle(Paint.Style.FILL);int pane=GLASS[i%GLASS.length];
+                    p.setShader(new LinearGradient(mid,1,mid,h,
+                        mix(pane,0xffffe4a0,.34f),mix(pane,0xff1d1016,.18f),Shader.TileMode.CLAMP));
+                    c.drawPath(arch,p);p.setShader(null);
                     p.setColor(0xff21191b);p.setStrokeWidth(1.6f);p.setStyle(Paint.Style.STROKE);c.drawPath(arch,p);
                     c.drawLine(mid,4,mid,h-3,p);
-                    p.setColor(GOLD);p.setStrokeWidth(.7f);c.drawPath(arch,p);
+                    p.setColor(GOLD);p.setStrokeWidth(.85f);c.drawPath(arch,p);
+                    if(h>=20){
+                        // Small lancet quatrefoils near the crown, away from UI text.
+                        p.setStyle(Paint.Style.FILL);p.setColor(HIGHLIGHT);
+                        diamond(c,p,mid,h*.49f,Math.min(2.2f,cell*.12f));
+                    }
                 }
                 if(h>=24){
                     float r=Math.min(h/2-2,w/5),x=w/2,y=h/2;
@@ -399,7 +452,20 @@ final class GothicDecor {
         };
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return v;
     }
-    static void heading(TextView view){view.setTypeface(Typeface.SERIF,Typeface.BOLD);}
+    static void heading(TextView view){
+        view.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        view.setTextColor(KeyboundPalette.BRASS);
+        view.setShadowLayer(dp(view.getContext(),1),0,dp(view.getContext(),1),0xff10090d);
+    }
+    /** Blackletter-inspired display face, restricted to titles; body copy uses the
+     * system sans face, so aliases, error details and form values stay unambiguous. */
+    static void displayHeading(TextView view){
+        heading(view);
+        try{
+            view.setTypeface(Typeface.create(view.getResources().getFont(R.font.grenze_gotisch),650,false));
+        }catch(RuntimeException ignored){}
+        view.setLetterSpacing(.025f);
+    }
     static void dress(AlertDialog dialog){
         if(dialog.getWindow()==null)return;
         Context context=dialog.getContext();
@@ -408,14 +474,16 @@ final class GothicDecor {
         dialog.getWindow().getDecorView().setPadding(dp(context,8),dp(context,8),dp(context,8),dp(context,8));
         int titleId=context.getResources().getIdentifier("alertTitle","id","android");
         View title=titleId==0?null:dialog.findViewById(titleId);
-        if(title instanceof TextView){heading((TextView)title);((TextView)title).setTextColor(KeyboundPalette.BRASS);}
+        if(title instanceof TextView){
+            TextView text=(TextView)title;displayHeading(text);text.setTextSize(25);
+        }
         for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
             Button button=dialog.getButton(which);
             if(button!=null){
                 button.setAllCaps(false);
                 button.setBackground(new InsetDrawable(key(context,KeyboundPalette.OXBLOOD,true),dp(context,2)));
                 button.setPadding(dp(context,10),button.getPaddingTop(),dp(context,10),button.getPaddingBottom());
-                button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffae9788,KeyboundPalette.BRASS}));
+                button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffc5aca4,KeyboundPalette.BRASS}));
             }
         }
     }

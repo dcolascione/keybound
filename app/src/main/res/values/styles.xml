@@ -1,20 +1,20 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#E5CDA0</item>
-        <item name="android:colorBackground">#20191B</item>
-        <item name="android:colorForeground">#F2E6D5</item>
-        <item name="android:colorButtonNormal">#48252D</item>
-        <item name="android:textColorPrimary">#F2E6D5</item>
-        <item name="android:textColorSecondary">#C9B6A4</item>
+        <item name="android:colorAccent">#FFDFA2</item>
+        <item name="android:colorBackground">#1A1218</item>
+        <item name="android:colorForeground">#FFF3E2</item>
+        <item name="android:colorButtonNormal">#3B1925</item>
+        <item name="android:textColorPrimary">#FFF3E2</item>
+        <item name="android:textColorSecondary">#E4D2BE</item>
         <item name="android:buttonStyle">@style/KeyboundButton</item>
         <item name="android:alertDialogTheme">@style/KeyboundDialog</item>
         <item name="android:popupMenuStyle">@style/KeyboundPopup</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#20191B</item>
-        <item name="android:navigationBarColor">#20191B</item>
-        <item name="android:statusBarColor">#20191B</item>
+        <item name="android:windowBackground">#1A1218</item>
+        <item name="android:navigationBarColor">#1A1218</item>
+        <item name="android:statusBarColor">#1A1218</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 
@@ -23,6 +23,8 @@
         <item name="android:backgroundTint">@null</item>
         <item name="android:textColor">@color/keybound_button_text</item>
         <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">serif</item>
+        <item name="android:textStyle">bold</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingLeft">12dp</item>
         <item name="android:paddingRight">12dp</item>
@@ -34,10 +36,10 @@
 
     <style name="KeyboundDialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#E5CDA0</item>
-        <item name="android:colorBackground">#2B2224</item>
-        <item name="android:colorForeground">#F2E6D5</item>
-        <item name="android:textColorPrimary">#F2E6D5</item>
-        <item name="android:textColorSecondary">#C9B6A4</item>
+        <item name="android:colorAccent">#FFDFA2</item>
+        <item name="android:colorBackground">#241A20</item>
+        <item name="android:colorForeground">#FFF3E2</item>
+        <item name="android:textColorPrimary">#FFF3E2</item>
+        <item name="android:textColorSecondary">#E4D2BE</item>
     </style>
 </resources>

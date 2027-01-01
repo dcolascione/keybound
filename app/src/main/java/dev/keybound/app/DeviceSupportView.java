@@ -47,7 +47,7 @@ final class DeviceSupportView extends LinearLayout {
         glass=new GothicDecor.Backdrop(context);setBackground(glass);
         TextView title=text("Device Support",24,KeyboundPalette.BRASS);
         title.setGravity(Gravity.CENTER);
-        title.setTypeface(Typeface.create("serif",Typeface.BOLD));
+        GothicDecor.displayHeading(title);title.setTextSize(28);
         title.setPadding(dp(8),dp(8),dp(8),dp(8));
         title.setBackground(GothicDecor.frame(context,KeyboundPalette.OXBLOOD,true));
         addView(title,new LayoutParams(-1,-2));
@@ -248,7 +248,7 @@ final class DeviceSupportView extends LinearLayout {
         int idx=0;
         for(Row item:visible){
             TableRow row=new TableRow(getContext());
-            row.setBackgroundColor(idx++%2==0?0xe62b2224:0xe6302629);
+            row.setBackgroundColor(idx++%2==0?CARD:ALTERNATE);
             TextView details=text(item.profile+" ›",13,INK);details.setBackground(ripple());details.setFocusable(true);
             details.setContentDescription("Show test results for "+item.profile);
             details.setMaxLines(2);details.setEllipsize(TextUtils.TruncateAt.END);

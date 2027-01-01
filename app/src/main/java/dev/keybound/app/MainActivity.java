@@ -34,12 +34,14 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);app=(KeyboundApp)getApplication();
         selectPending(getIntent());
         if(saved!=null){pendingSupportExport=saved.getString("pendingSupportExport");exportKind=saved.getString("exportKind","csr");exportAlias=saved.getString("exportAlias");importAlias=saved.getString("importAlias");app.selectedAlias=saved.getString("selectedAlias",app.selectedAlias);app.approvalInFlight=saved.getBoolean("approvalInFlight",app.approvalInFlight);}
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);background=new GothicDecor.Backdrop(this);root.setBackground(background);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);background=new GothicDecor.Backdrop(this,false);root.setBackground(background);
         root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(20),dp(24),dp(20),dp(32));scroll.addView(content);
-        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);content.addView(heading);
-        TextView title=text("Keybound",36,ACCENT);title.setTypeface(Typeface.SERIF,Typeface.BOLD);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout masthead=new LinearLayout(this);masthead.setOrientation(LinearLayout.VERTICAL);
+        masthead.setBackground(GothicDecor.frame(this,0xff281725,true));masthead.setPadding(dp(12),dp(5),dp(8),dp(7));content.addView(masthead);
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);masthead.addView(heading);
+        TextView title=text("Keybound",42,ACCENT);GothicDecor.displayHeading(title);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button menu=new Button(this);menu.setText("☰");menu.setContentDescription("Menu");heading.addView(menu);
         menu.setOnClickListener(v->{
             PopupMenu popup=new PopupMenu(this,menu);
@@ -50,7 +52,7 @@ public final class MainActivity extends Activity {
                 case 3: showAbout();break;
             }return true;});popup.show();
         });
-        content.addView(text("Hardware-bound client identities",16,MUTED));
+        masthead.addView(text("Hardware-bound client identities",15,MUTED));
         content.addView(GothicDecor.frieze(this),new LinearLayout.LayoutParams(-1,dp(42)));
         LinearLayout authorization=card(content);approvalState=text("Checking Android approval…",14,ACCENT);authorization.addView(approvalState);
         approve=button(authorization,"Approve Keybound in Android",()->app.requestApproval(null));
@@ -95,7 +97,7 @@ public final class MainActivity extends Activity {
         });
         delete=button(detail,"Delete this identity…",this::deleteSelected);
         LinearLayout activity=card(content);TextView activityHeading=text("Activity",18,ACCENT);GothicDecor.heading(activityHeading);activity.addView(activityHeading);status=text("",14,TEXT);status.setTextIsSelectable(true);activity.addView(status);
-        content.addView(text("Keep Keybound installed. Removing it or revoking its credential-management role can remove its keys. Exported bundles contain no private key.\n\nKeybound "+installedVersion()+" · Android KeyChain",12,MUTED));
+        LinearLayout footer=card(content);footer.addView(text("Keep Keybound installed. Removing it or revoking its credential-management role can remove its keys. Exported bundles contain no private key.\n\nKeybound "+installedVersion()+" · Android KeyChain",12,MUTED));
         setContentView(root);root.requestApplyInsets();update=this::render;app.listener=new java.lang.ref.WeakReference<>(update);updateSupport=this::updateDeviceSupport;
         app.supportListener=new java.lang.ref.WeakReference<>(updateSupport);render();
         app.deviceSupport.start(false);
@@ -108,7 +110,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);selectPending(intent);render();}
     private void showAbout(){
         new GothicDecor.Builder(this).setTitle("About Keybound")
-            .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause")
+            .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause\nGrenze Gotisch display font · SIL Open Font License 1.1")
             .setNeutralButton("Source code",(d,w)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/dcolascione/keybound")));}
                 catch(ActivityNotFoundException ignored){app.showResult("Source: https://github.com/dcolascione/keybound");}
@@ -486,12 +488,12 @@ public final class MainActivity extends Activity {
             updateAddButtons();
             return row;
         }
-        private static final int BRASS=0xffe5cda0, RAIL=0xff94754e, DIALOG_INK=0xff20191b;
+        private static final int BRASS=KeyboundPalette.BRASS, RAIL=0xffc29d64, DIALOG_INK=KeyboundPalette.INK;
         private android.widget.PopupWindow openChoices;
         private record FieldChoice(String label,Runnable action){}
         private static void addSectionHeading(MainActivity activity,LinearLayout parent,String title){
             TextView heading=activity.text(title,18,BRASS);
-            heading.setTypeface(Typeface.create("serif",Typeface.BOLD));
+            GothicDecor.heading(heading);
             heading.setPadding(activity.dp(5),activity.dp(14),0,activity.dp(3));
             parent.addView(heading);
             parent.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(7)));
@@ -523,7 +525,7 @@ public final class MainActivity extends Activity {
             int[] tones=add?new int[]{0xff4d252d,0xff30191f}:new int[]{0xff342a2c,0xff2c2326};
             android.graphics.drawable.Drawable ripple=GothicDecor.key(activity,tones[0],add);
             button.setBackground(remove?new android.graphics.drawable.InsetDrawable(ripple,activity.dp(10)):ripple);
-            button.setText(text);button.setAllCaps(false);button.setTextColor(add?BRASS:0xffdfcfb8);button.setTextSize(remove?17:14);
+            button.setText(text);button.setAllCaps(false);button.setTextColor(add?BRASS:TEXT);button.setTextSize(remove?17:14);
             if(add)button.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.NORMAL));
             button.setMinWidth(0);button.setMinHeight(0);button.setMinimumWidth(0);button.setMinimumHeight(0);
             button.setGravity(remove?Gravity.CENTER:Gravity.START|Gravity.CENTER_VERTICAL);
@@ -639,14 +641,14 @@ public final class MainActivity extends Activity {
             record.setBackground(GothicDecor.card(activity,0xff251e20,true));
             record.setPadding(activity.dp(9),activity.dp(8),activity.dp(9),activity.dp(8));
             TextView folio=activity.text("Certificate workbench",21,BRASS);
-            GothicDecor.heading(folio);folio.setGravity(Gravity.CENTER);
+            GothicDecor.displayHeading(folio);folio.setTextSize(25);folio.setGravity(Gravity.CENTER);
             LinearLayout crown=new LinearLayout(activity);crown.setOrientation(LinearLayout.VERTICAL);
             crown.setBackground(GothicDecor.frame(activity,KeyboundPalette.OXBLOOD,true));
             record.addView(crown,new LinearLayout.LayoutParams(-1,-2));
             crown.addView(GothicDecor.frieze(activity),new LinearLayout.LayoutParams(-1,activity.dp(50)));
             folio.setPadding(activity.dp(8),0,activity.dp(8),activity.dp(8));
             crown.addView(folio,new LinearLayout.LayoutParams(-1,-2));
-            TextView issueHeading=activity.text("Issue as",16,BRASS);
+            TextView issueHeading=activity.text("Issue as",17,BRASS);GothicDecor.heading(issueHeading);
             issueHeading.setPadding(activity.dp(5),activity.dp(10),0,0);record.addView(issueHeading);
             record.addView(type);
             record.addView(selfOptions);

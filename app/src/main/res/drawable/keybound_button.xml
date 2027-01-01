@@ -1,14 +1,17 @@
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#45E5CDA0">
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#45FFDFA2">
     <item>
         <selector>
             <item android:state_enabled="false">
-                <shape><solid android:color="#2B2224"/><stroke android:width="1dp" android:color="#594843"/><corners android:radius="2dp"/></shape>
+                <shape><solid android:color="#241A20"/><stroke android:width="1dp" android:color="#594843"/><corners android:radius="2dp"/></shape>
             </item>
             <item>
                 <layer-list>
-                    <item><shape><gradient android:angle="270" android:startColor="#60313A" android:endColor="#30191F"/><stroke android:width="1dp" android:color="#BC9760"/><corners android:radius="2dp"/></shape></item>
-                    <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp"><shape><solid android:color="#00000000"/><stroke android:width="1dp" android:color="#70533C"/><corners android:radius="1dp"/></shape></item>
+                    <item><shape><gradient android:angle="270" android:startColor="#582734" android:endColor="#27121A"/><stroke android:width="1dp" android:color="#E6BC77"/><corners android:radius="2dp"/></shape></item>
+                    <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp"><shape><solid android:color="#00000000"/><stroke android:width="1dp" android:color="#A47748"/><corners android:radius="1dp"/></shape></item>
                     <item android:gravity="top|left" android:width="12dp" android:height="12dp" android:drawable="@drawable/keybound_button_finial"/>
+                    <item android:gravity="top|right" android:width="12dp" android:height="12dp"><rotate android:fromDegrees="90" android:toDegrees="90" android:drawable="@drawable/keybound_button_finial"/></item>
+                    <item android:gravity="bottom|right" android:width="12dp" android:height="12dp"><rotate android:fromDegrees="180" android:toDegrees="180" android:drawable="@drawable/keybound_button_finial"/></item>
+                    <item android:gravity="bottom|left" android:width="12dp" android:height="12dp"><rotate android:fromDegrees="270" android:toDegrees="270" android:drawable="@drawable/keybound_button_finial"/></item>
                 </layer-list>
             </item>
         </selector>

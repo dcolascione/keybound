@@ -25,7 +25,7 @@ final class EnrollmentKeyPicker {
         LinearLayout panel=new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(context,20),dp(context,6),dp(context,20),dp(context,8));
-        TextView status=new TextView(context);status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView status=new TextView(context);status.setTextColor(KeyboundPalette.TEXT);status.setTextSize(15);status.setPadding(0,dp(context,5),0,dp(context,2));status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(GothicDecor.frieze(context),new LinearLayout.LayoutParams(-1,dp(context,24)));
         panel.addView(status);
         TextView warning=new TextView(context);warning.setText(KeyUse.P256_WARNING);warning.setTextColor(0xffffb6a6);

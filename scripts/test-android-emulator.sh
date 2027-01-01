@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run against an already booted disposable Android emulator, not a real phone.
 set -Eeuo pipefail
+python3 "$(dirname "$0")/../tests/verify-theme-contrast.py"
 apk="${1:?Pass a test-signed APK}"
 adb="${ADB:-adb}"
 serial="${ANDROID_SERIAL:?Set ANDROID_SERIAL to the emulator serial}"
