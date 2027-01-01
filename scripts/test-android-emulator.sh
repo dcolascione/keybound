@@ -245,6 +245,14 @@ wait_for_text 'Key encipherment'
 screenshot key-usage
 tap 'Key encipherment'
 tap Apply
+# The enlarged text-free rose and serif metrics can place the second
+# selector below the fold. Scroll the actual wizard as a user would;
+# still require the real control and verify its contents and persistence.
+for attempt in 1 2 3; do
+  if ui && grep -q 'content-desc="Choose Extended key usage"' "$tmp/window.xml"; then break; fi
+  read -r width height < <("${a[@]}" shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | tr x ' ')
+  "${a[@]}" shell input swipe "$((width/2))" "$((height*3/4))" "$((width/2))" "$((height/3))" 350
+done
 tap 'Choose Extended key usage'
 wait_for_text 'TLS server authentication'
 tap 'TLS server authentication'
