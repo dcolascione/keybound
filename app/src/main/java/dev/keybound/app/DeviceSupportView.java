@@ -10,8 +10,6 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.ArrayAdapter;
-import android.widget.Spinner;
 import android.widget.ScrollView;
 import android.widget.ProgressBar;
 import android.util.TypedValue;
@@ -32,7 +30,7 @@ final class DeviceSupportView extends LinearLayout {
     private final ProgressBar scanProgress;
     private final TextView filter;
     private final TextView matchCount;
-    private final String[] selected=new String[4];
+    private final FacetSelection selected=new FacetSelection(4);
     private static final String[] FILTER_LABELS={"Algorithm","Role","PQ category","Key size"};
     private final TableLayout table;
     private final List<Row> rows=new ArrayList<>();
@@ -158,10 +156,7 @@ final class DeviceSupportView extends LinearLayout {
     }
 
     private void showFilters(){
-        LinearLayout form=new LinearLayout(getContext());form.setOrientation(VERTICAL);
-        form.setPadding(dp(24),dp(12),dp(24),dp(8));
-        List<Spinner> controls=new ArrayList<>();
-        List<List<String>> values=new ArrayList<>();
+        List<List<String>> choices=new ArrayList<>();
         for(int i=0;i<FILTER_LABELS.length;i++){
             Set<String> unique=i==3?new TreeSet<>((a,b)->{
                 if(a.equals(b))return 0;
@@ -170,34 +165,19 @@ final class DeviceSupportView extends LinearLayout {
                 return Integer.compare(Integer.parseInt(a.split(" ")[0]),Integer.parseInt(b.split(" ")[0]));
             }):new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             for(Row row:rows)unique.add(row.filterValue(i));
-            List<String> options=new ArrayList<>();options.add("Any");options.addAll(unique);values.add(options);
-            TextView label=text(FILTER_LABELS[i],14,INK);form.addView(label);
-            Spinner spinner=new Spinner(getContext());
-            spinner.setContentDescription(FILTER_LABELS[i]);
-            ArrayAdapter<String> adapter=new GothicDecor.BookAdapter(getContext(),android.R.layout.simple_spinner_item,options);
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);
-            spinner.setSelection(selected[i]==null?0:Math.max(0,options.indexOf(selected[i])));
-            controls.add(spinner);form.addView(spinner,new LayoutParams(-1,dp(48)));
+            choices.add(new ArrayList<>(unique));
         }
-        new GothicDecor.Builder(getContext()).setTitle("Filter device support").setView(form)
-            .setPositiveButton("Apply",(d,w)->{
-                for(int i=0;i<selected.length;i++){
-                    int at=controls.get(i).getSelectedItemPosition();
-                    selected[i]=at>0?values.get(i).get(at):null;
-                }
-                renderTable();
-            }).setNeutralButton("Clear filters",(d,w)->{Arrays.fill(selected,null);renderTable();})
-            .setNegativeButton("Cancel",null).show();
+        FilterChecklist.show(getContext(),"Filter device support",FILTER_LABELS,choices,selected,this::renderTable);
     }
     private void updateFilterCount(int visible){
-        int active=0;
-        for(String choice:selected)if(choice!=null)active++;
+        int active=selected.activeCount();
         filter.setText(active==0?"Filters":"Filters ("+active+")");
         filter.setEnabled(!rows.isEmpty());
         matchCount.setText(rows.isEmpty()?"":active==0?visible+" profiles":visible+" of "+rows.size()+" profiles");
     }
     private void renderTable(){
-        GothicDecor.Light light=GothicDecor.Light.of(selected[0]!=null?selected[0]:selected[2],null);glass.illuminate(light);GothicDecor.illuminateFriezes(this,light);
+        String tint=selected.values(0).isEmpty()?selected.single(2):selected.single(0);
+        GothicDecor.Light light=GothicDecor.Light.of(tint,null);glass.illuminate(light);GothicDecor.illuminateFriezes(this,light);
         table.removeAllViews();
         TableRow heading=new TableRow(getContext());
         heading.setBackground(GothicDecor.frame(getContext(),KeyboundPalette.OXBLOOD,true));
@@ -225,9 +205,7 @@ final class DeviceSupportView extends LinearLayout {
         table.addView(heading);
         List<Row> visible=new ArrayList<>();
         for(Row row:rows){
-            boolean include=true;
-            for(int i=0;i<selected.length;i++)if(selected[i]!=null&&!selected[i].equals(row.filterValue(i)))include=false;
-            if(include)visible.add(row);
+            if(selected.matches(row::filterValue))visible.add(row);
         }
         updateFilterCount(visible.size());
         if(visible.isEmpty()){

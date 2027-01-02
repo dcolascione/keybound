@@ -11,3 +11,5 @@ javac -cp "$platform" -d "$test_output" \
     app/src/main/java/dev/keybound/app/DeviceSupport.java \
     tests/session/android/content/SharedPreferences.java tests/DeviceSupportHarness.java
 java -cp "$test_output:$platform" dev.keybound.app.DeviceSupportHarness
+javac -d "$test_output" app/src/main/java/dev/keybound/app/FacetSelection.java tests/FacetSelectionHarness.java
+java -cp "$test_output" dev.keybound.app.FacetSelectionHarness

@@ -161,19 +161,45 @@ tap OK
 tap Filters
 wait_for_text 'Filter device support'
 screenshot device-filters
-tap Algorithm android.widget.Spinner
 wait_for_text 'text="EC"'
+tap EC android.widget.CheckBox
+tap RSA android.widget.CheckBox
 screenshot filter-dropdown
-tap EC
 tap Apply
 wait_for_text 'Filters (1)'
+visible_profiles(){
+  ui
+  python3 - "$tmp/window.xml" <<'PYXML'
+import re, sys, xml.etree.ElementTree as E
+for node in E.parse(sys.argv[1]).iter("node"):
+    m=re.fullmatch(r"(\d+) of (\d+) profiles",node.get("text") or "")
+    if m:
+        print(m.group(1))
+        break
+else:
+    sys.exit("Missing filtered profile count")
+PYXML
+}
+union_count=$(visible_profiles)
+tap 'Filters (1)'
+wait_for_text 'text="EC"'
+python3 - "$tmp/window.xml" <<'PYXML'
+import sys, xml.etree.ElementTree as E
+nodes={n.get("text"):n for n in E.parse(sys.argv[1]).iter("node") if n.get("class")=="android.widget.CheckBox"}
+assert nodes["EC"].get("checked")=="true" and nodes["RSA"].get("checked")=="true", "Multi-select choices did not persist"
+PYXML
+tap RSA android.widget.CheckBox
+tap Apply
+wait_for_text 'Filters (1)'
+ec_count=$(visible_profiles)
+test "$union_count" -gt "$ec_count" && test "$ec_count" -gt 0
 screenshot ec-light
 tap 'Filters (1)'
 tap 'Clear filters'
 tap Filters
-tap 'PQ category' android.widget.Spinner
+tap 'PQ category filter'
 wait_for_text 'Post-quantum public key'
-tap 'Post-quantum public key'
+tap 'Post-quantum public key' android.widget.CheckBox
 tap Apply
 wait_for_text 'Filters (1)'
 screenshot pq-light

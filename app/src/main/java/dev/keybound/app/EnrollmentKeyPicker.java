@@ -7,10 +7,8 @@ import android.os.Looper;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -33,7 +31,7 @@ final class EnrollmentKeyPicker {
         ListView list=new ListView(context);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         int height=Math.min(dp(context,340),context.getResources().getDisplayMetrics().heightPixels/3);
         panel.addView(list,new LinearLayout.LayoutParams(-1,height));
-        String[] selectedFilters=new String[FILTERS.length];
+        FacetSelection selectedFilters=new FacetSelection(FILTERS.length);
         List<EnrollmentKey> keys=new ArrayList<>(),visible=new ArrayList<>();
         ArrayAdapter<String> labels=new GothicDecor.BookAdapter(context,android.R.layout.simple_list_item_single_choice);
         list.setAdapter(labels);
@@ -43,11 +41,7 @@ final class EnrollmentKeyPicker {
         Runnable render=()->{
             visible.clear();
             for(EnrollmentKey key:keys){
-                boolean matched=true;
-                for(int i=0;i<FILTERS.length;i++){
-                    if(selectedFilters[i]!=null&&!selectedFilters[i].equals(value(key,i))){matched=false;break;}
-                }
-                if(matched)visible.add(key);
+                if(selectedFilters.matches(i->value(key,i)))visible.add(key);
             }
             labels.clear();list.clearChoices();
             for(int i=0;i<visible.size();i++){
@@ -98,32 +92,14 @@ final class EnrollmentKeyPicker {
             default:throw new AssertionError();
         }
     }
-    private static void filter(Context context,List<EnrollmentKey> keys,String[] selected,Runnable render){
-        LinearLayout form=new LinearLayout(context);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(context,20),dp(context,8),dp(context,20),dp(context,8));
-        List<Spinner> controls=new ArrayList<>();
-        List<List<String>> values=new ArrayList<>();
+    private static void filter(Context context,List<EnrollmentKey> keys,FacetSelection selected,Runnable render){
+        List<List<String>> choices=new ArrayList<>();
         for(int i=0;i<FILTERS.length;i++){
             Set<String> unique=new TreeSet<>();
             for(EnrollmentKey key:keys)unique.add(value(key,i));
-            List<String> choices=new ArrayList<>();choices.add("Any");choices.addAll(unique);values.add(choices);
-            TextView title=new TextView(context);title.setText(FILTERS[i]);GothicDecor.book(title);form.addView(title);
-            Spinner spinner=new Spinner(context);spinner.setContentDescription(FILTERS[i]);
-            ArrayAdapter<String> adapter=new GothicDecor.BookAdapter(context,android.R.layout.simple_spinner_item,choices);
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            spinner.setAdapter(adapter);spinner.setSelection(Math.max(0,choices.indexOf(selected[i])));
-            controls.add(spinner);form.addView(spinner,new LinearLayout.LayoutParams(-1,dp(context,48)));
+            choices.add(new ArrayList<>(unique));
         }
-        new GothicDecor.Builder(context).setTitle("Filter signing keys").setView(form)
-            .setPositiveButton("Apply",(d,w)->{
-                for(int i=0;i<selected.length;i++){
-                    int at=controls.get(i).getSelectedItemPosition();
-                    selected[i]=at>0?values.get(i).get(at):null;
-                }
-                render.run();
-            }).setNeutralButton("Clear filters",(d,w)->{Arrays.fill(selected,null);render.run();})
-            .setNegativeButton("Cancel",null).show();
+        FilterChecklist.show(context,"Filter signing keys",FILTERS,choices,selected,render);
     }
     private static int dp(Context context,int value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
 }
