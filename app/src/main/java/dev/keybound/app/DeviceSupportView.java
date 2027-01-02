@@ -79,7 +79,7 @@ final class DeviceSupportView extends LinearLayout {
         LinearLayout filterBar=new LinearLayout(context);
         filterBar.setGravity(Gravity.CENTER_VERTICAL);
         filter=text("Filters",14,INK);
-        filter.setTypeface(null,Typeface.BOLD);
+        filter.setTypeface(Typeface.SERIF,Typeface.BOLD);
         filter.setPadding(dp(12),0,dp(12),0);
         filter.setMinHeight(dp(48));
         filter.setGravity(Gravity.CENTER_VERTICAL);
@@ -174,7 +174,7 @@ final class DeviceSupportView extends LinearLayout {
             TextView label=text(FILTER_LABELS[i],14,INK);form.addView(label);
             Spinner spinner=new Spinner(getContext());
             spinner.setContentDescription(FILTER_LABELS[i]);
-            ArrayAdapter<String> adapter=new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_item,options);
+            ArrayAdapter<String> adapter=new GothicDecor.BookAdapter(getContext(),android.R.layout.simple_spinner_item,options);
             adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);
             spinner.setSelection(selected[i]==null?0:Math.max(0,options.indexOf(selected[i])));
             controls.add(spinner);form.addView(spinner,new LayoutParams(-1,dp(48)));
@@ -277,7 +277,7 @@ final class DeviceSupportView extends LinearLayout {
         };
         TextView cell=text(mark,20,result.passed?PASS:result.outcome.equals("fail")?FAIL:
             result.outcome.equals("timeout")?0xffefc886:MUTED);
-        cell.setTypeface(null,Typeface.BOLD);
+        cell.setTypeface(Typeface.SERIF,Typeface.BOLD);
         cell.setBackground(ripple());cell.setFocusable(true);
         cell.setOnClickListener(v->{
             for(Row row:rows)if(row.profile.equals(profile)){showDetails(row);break;}

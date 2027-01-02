@@ -16,6 +16,8 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.view.Surface;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.TextView;
 
@@ -539,6 +541,30 @@ final class GothicDecor {
         if(view instanceof android.view.ViewGroup group)
             for(int i=0;i<group.getChildCount();i++)illuminateFriezes(group.getChildAt(i),light);
     }
+    static void book(TextView view){
+        Typeface previous=view.getTypeface();
+        view.setTypeface(Typeface.SERIF,previous==null?Typeface.NORMAL:previous.getStyle());
+    }
+    static void code(TextView view){
+        view.setTypeface(view.getResources().getFont(R.font.libertinus_mono));
+        // Libertinus provides a deliberately distinguishable zero for identifiers.
+        view.setFontFeatureSettings("'zero' 1");
+    }
+    static final class BookAdapter extends ArrayAdapter<String> {
+        BookAdapter(Context c,int layout){super(c,layout);}
+        BookAdapter(Context c,int layout,java.util.List<String> values){super(c,layout,values);}
+        BookAdapter(Context c,int layout,String[] values){super(c,layout,values);}
+        private View font(View row){
+            if(row instanceof TextView text)book(text);
+            return row;
+        }
+        @Override public View getView(int position,View convertView,ViewGroup parent){
+            return font(super.getView(position,convertView,parent));
+        }
+        @Override public View getDropDownView(int position,View convertView,ViewGroup parent){
+            return font(super.getDropDownView(position,convertView,parent));
+        }
+    }
     static void heading(TextView view){
         view.setTypeface(Typeface.SERIF,Typeface.BOLD);
         view.setTextColor(KeyboundPalette.BRASS);
@@ -564,6 +590,8 @@ final class GothicDecor {
         if(title instanceof TextView){
             TextView text=(TextView)title;displayHeading(text);text.setTextSize(25);
         }
+        TextView message=dialog.findViewById(android.R.id.message);
+        if(message!=null)book(message);
         for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
             Button button=dialog.getButton(which);
             if(button!=null){

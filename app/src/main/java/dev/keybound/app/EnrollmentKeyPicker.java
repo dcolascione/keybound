@@ -35,7 +35,7 @@ final class EnrollmentKeyPicker {
         panel.addView(list,new LinearLayout.LayoutParams(-1,height));
         String[] selectedFilters=new String[FILTERS.length];
         List<EnrollmentKey> keys=new ArrayList<>(),visible=new ArrayList<>();
-        ArrayAdapter<String> labels=new ArrayAdapter<>(context,android.R.layout.simple_list_item_single_choice);
+        ArrayAdapter<String> labels=new GothicDecor.BookAdapter(context,android.R.layout.simple_list_item_single_choice);
         list.setAdapter(labels);
         AlertDialog dialog=new GothicDecor.Builder(context).setTitle("Choose a signing key").setView(panel)
             .setNeutralButton("Filters",null).setNegativeButton("Cancel",null).create();
@@ -108,9 +108,9 @@ final class EnrollmentKeyPicker {
             Set<String> unique=new TreeSet<>();
             for(EnrollmentKey key:keys)unique.add(value(key,i));
             List<String> choices=new ArrayList<>();choices.add("Any");choices.addAll(unique);values.add(choices);
-            TextView title=new TextView(context);title.setText(FILTERS[i]);form.addView(title);
+            TextView title=new TextView(context);title.setText(FILTERS[i]);GothicDecor.book(title);form.addView(title);
             Spinner spinner=new Spinner(context);spinner.setContentDescription(FILTERS[i]);
-            ArrayAdapter<String> adapter=new ArrayAdapter<>(context,android.R.layout.simple_spinner_item,choices);
+            ArrayAdapter<String> adapter=new GothicDecor.BookAdapter(context,android.R.layout.simple_spinner_item,choices);
             adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
             spinner.setAdapter(adapter);spinner.setSelection(Math.max(0,choices.indexOf(selected[i])));
             controls.add(spinner);form.addView(spinner,new LinearLayout.LayoutParams(-1,dp(context,48)));

@@ -142,6 +142,9 @@ if [[ "$("${a[@]}" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; 
   grep -Fq 'Canvas luminous rose rendered' "$tmp/glass.log" || { cat "$tmp/glass.log"; exit 1; }
   if grep -Fq 'AGSL unavailable' "$tmp/glass.log"; then cat "$tmp/glass.log"; exit 1; fi
 fi
+tap Menu
+wait_for_text 'Device Support'
+screenshot menu
 open_menu_item 'Device Support'
 wait_for_results
 grep -q 'content-desc="Sort by Profile' "$tmp/window.xml"
@@ -160,6 +163,7 @@ wait_for_text 'Filter device support'
 screenshot device-filters
 tap Algorithm android.widget.Spinner
 wait_for_text 'text="EC"'
+screenshot filter-dropdown
 tap EC
 tap Apply
 wait_for_text 'Filters (1)'
@@ -185,6 +189,7 @@ screenshot about
 tap Close
 open_menu_item Settings
 wait_for_text 'Remind me 24 hours after I mark a CSR as sent'
+screenshot settings
 tap Done
 echo 'Passed Android UI: About dialog and CSR reminder setting.'
 tap '+ Add identity'

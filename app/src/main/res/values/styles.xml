@@ -1,6 +1,18 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">serif</item>
+        <!-- Native menu, list and dialog rows inflate their own TextAppearance;
+             setting only the theme fontFamily does not override those defaults. -->
+        <item name="android:textAppearanceSmall">@style/KeyboundTextSmall</item>
+        <item name="android:textAppearanceMedium">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceLarge">@style/KeyboundTextLarge</item>
+        <item name="android:textAppearanceListItem">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceListItemSmall">@style/KeyboundTextSmall</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceSmallPopupMenu">@style/KeyboundTextSmall</item>
+        <item name="android:checkboxStyle">@style/KeyboundCheckBox</item>
+        <item name="android:radioButtonStyle">@style/KeyboundRadioButton</item>
+        <item name="android:checkedTextViewStyle">@style/KeyboundCheckedText</item>
         <item name="android:colorAccent">#FFDFA2</item>
         <item name="android:colorBackground">#1A1218</item>
         <item name="android:colorForeground">#FFF3E2</item>
@@ -36,10 +48,40 @@
 
     <style name="KeyboundDialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">serif</item>
+        <!-- Native menu, list and dialog rows inflate their own TextAppearance;
+             setting only the theme fontFamily does not override those defaults. -->
+        <item name="android:textAppearanceSmall">@style/KeyboundTextSmall</item>
+        <item name="android:textAppearanceMedium">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceLarge">@style/KeyboundTextLarge</item>
+        <item name="android:textAppearanceListItem">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceListItemSmall">@style/KeyboundTextSmall</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/KeyboundTextMedium</item>
+        <item name="android:textAppearanceSmallPopupMenu">@style/KeyboundTextSmall</item>
+        <item name="android:checkboxStyle">@style/KeyboundCheckBox</item>
+        <item name="android:radioButtonStyle">@style/KeyboundRadioButton</item>
+        <item name="android:checkedTextViewStyle">@style/KeyboundCheckedText</item>
         <item name="android:colorAccent">#FFDFA2</item>
         <item name="android:colorBackground">#241A20</item>
         <item name="android:colorForeground">#FFF3E2</item>
         <item name="android:textColorPrimary">#FFF3E2</item>
         <item name="android:textColorSecondary">#E4D2BE</item>
+    </style>
+    <style name="KeyboundTextSmall" parent="android:style/TextAppearance.Material.Small">
+        <item name="android:fontFamily">serif</item>
+    </style>
+    <style name="KeyboundTextMedium" parent="android:style/TextAppearance.Material.Medium">
+        <item name="android:fontFamily">serif</item>
+    </style>
+    <style name="KeyboundTextLarge" parent="android:style/TextAppearance.Material.Large">
+        <item name="android:fontFamily">serif</item>
+    </style>
+    <style name="KeyboundCheckBox" parent="android:style/Widget.Material.CompoundButton.CheckBox">
+        <item name="android:fontFamily">serif</item>
+    </style>
+    <style name="KeyboundRadioButton" parent="android:style/Widget.Material.CompoundButton.RadioButton">
+        <item name="android:fontFamily">serif</item>
+    </style>
+    <style name="KeyboundCheckedText" parent="android:style/Widget.Material.CheckedTextView">
+        <item name="android:fontFamily">serif</item>
     </style>
 </resources>

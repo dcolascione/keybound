@@ -111,7 +111,7 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);selectPending(intent);render();}
     private void showAbout(){
         new GothicDecor.Builder(this).setTitle("About Keybound")
-            .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause\nGrenze Gotisch display font · SIL Open Font License 1.1")
+            .setMessage("Keybound "+installedVersion()+"\n\nCreate hardware-bound client identities in Android KeyChain. Private keys stay on this device. Exported CSRs, certificates, and attestation bundles contain public material only.\n\nOpen source · BSD 3-Clause\nGrenze Gotisch display font · Libertinus Mono technical font · SIL Open Font License 1.1")
             .setNeutralButton("Source code",(d,w)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/dcolascione/keybound")));}
                 catch(ActivityNotFoundException ignored){app.showResult("Source: https://github.com/dcolascione/keybound");}
@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
         for(IdentityRow row:app.rows){
             LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));
             item.setBackground(GothicDecor.card(this,row.alias.equals(app.selectedAlias)?KeyboundPalette.OXBLOOD:BG,row.alias.equals(app.selectedAlias)));
-            TextView name=text(row.name,17,TEXT);name.setTypeface(null,Typeface.BOLD);item.addView(name);
+            TextView name=text(row.name,17,TEXT);name.setTypeface(Typeface.SERIF,Typeface.BOLD);item.addView(name);
             item.addView(text("CN: "+row.requestedCn,13,MUTED));item.addView(text(row.stage,14,ACCENT));
             item.addView(text(row.hardware+" · Expires "+row.expires,12,MUTED));
             item.setContentDescription(row.name+", "+row.stage+", "+row.hardware);item.setFocusable(true);item.setEnabled(!busy);
@@ -469,6 +469,7 @@ public final class MainActivity extends Activity {
                     new int[][]{new int[]{android.R.attr.state_focused},new int[]{}},new int[]{BRASS,RAIL}));
                 if(kind==6||kind==7)input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|
                     (kind==6?android.text.InputType.TYPE_TEXT_VARIATION_URI:android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS));
+                GothicDecor.code(input);
                 field=input;
             }
             withInfo(activity,container,group,label,FIELD_HELP[kind]);
@@ -527,7 +528,7 @@ public final class MainActivity extends Activity {
             android.graphics.drawable.Drawable ripple=GothicDecor.key(activity,tones[0],add);
             button.setBackground(remove?new android.graphics.drawable.InsetDrawable(ripple,activity.dp(10)):ripple);
             button.setText(text);button.setAllCaps(false);button.setTextColor(add?BRASS:TEXT);button.setTextSize(remove?17:14);
-            if(add)button.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.NORMAL));
+            if(add)GothicDecor.code(button);else GothicDecor.book(button);
             button.setMinWidth(0);button.setMinHeight(0);button.setMinimumWidth(0);button.setMinimumHeight(0);
             button.setGravity(remove?Gravity.CENTER:Gravity.START|Gravity.CENTER_VERTICAL);
             button.setPadding(remove?0:activity.dp(12),0,remove?0:activity.dp(10),0);
@@ -629,7 +630,7 @@ public final class MainActivity extends Activity {
             selfOptions.addView(activity.text("This device signs the certificate, so the issuer name is the subject name. Configure your server to trust it explicitly.",14,MUTED));
             int suggested=getArguments().getInt("self_signed_draft_days",0);
             validDays=activity.input(selfOptions,"Expires after (days)",saved==null?Integer.toString(suggested>0?suggested:365):saved.getString("valid_days","365"),363);
-            validDays.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            validDays.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);GothicDecor.code(validDays);
             serialNumber=activity.input(selfOptions,"Serial number (hex)",saved==null?getArguments().getString("serial",""):saved.getString("serial",""),364);
             serialNumber.setHint("Random if blank");
             notBefore=activity.input(selfOptions,"Valid from (UTC)",saved==null?getArguments().getString("not_before",""):saved.getString("not_before",""),365);
@@ -674,7 +675,7 @@ public final class MainActivity extends Activity {
                 }
             }
             updateIssuance(activity);
-            if(fresh)name=activity.input(form,"Label in Keybound (optional)",saved==null?"":saved.getString("name",""),301);
+            if(fresh){name=activity.input(form,"Label in Keybound (optional)",saved==null?"":saved.getString("name",""),301);GothicDecor.book(name);name.setFontFeatureSettings(null);}
             preview=activity.text("",14,TEXT);preview.setTextIsSelectable(true);
             pages[pages.length-1].addView(preview);
             updatePreview();
@@ -726,10 +727,10 @@ public final class MainActivity extends Activity {
                     "Signing stops when the timer expires, even if the phone stays unlocked. Unlock with an accepted method or use Authenticate for this key.");
                 authOptions=new LinearLayout(activity);authOptions.setOrientation(LinearLayout.VERTICAL);keyForm.addView(authOptions);
                 authSeconds=activity.input(authOptions,"Authentication window in seconds",saved==null?"300":saved.getString("use_auth_seconds","300"),304);
-                authSeconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                authSeconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);GothicDecor.code(authSeconds);
                 authOptions.addView(activity.text("Accepted authentication",13,MUTED));
                 authMethod=new Spinner(activity);authMethod.setContentDescription("Accepted authentication");
-                ArrayAdapter<String> methods=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,new String[]{KeyUse.methodLabel(KeyUse.EITHER),KeyUse.methodLabel(KeyUse.PIN),KeyUse.methodLabel(KeyUse.BIOMETRIC)});
+                ArrayAdapter<String> methods=new GothicDecor.BookAdapter(activity,android.R.layout.simple_spinner_item,new String[]{KeyUse.methodLabel(KeyUse.EITHER),KeyUse.methodLabel(KeyUse.PIN),KeyUse.methodLabel(KeyUse.BIOMETRIC)});
                 methods.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);authMethod.setAdapter(methods);
                 authMethod.setSelection(saved==null?0:saved.getInt("use_auth_index",0));authOptions.addView(authMethod);
                 authOptions.setVisibility(recentAuth.isChecked()?View.VISIBLE:View.GONE);
@@ -938,11 +939,11 @@ public final class MainActivity extends Activity {
     }
     private TextView text(String value,int size,int color){TextView label=new TextView(this);label.setText(value);label.setTextColor(color);label.setTypeface(Typeface.SERIF);label.setTextSize(size);label.setLineSpacing(dp(3),1f);return label;}
     private EditText input(LinearLayout parent,String label,String value,int id){
-        TextView caption=text(label,14,MUTED);caption.setPadding(0,dp(12),0,dp(3));parent.addView(caption);EditText input=new AutoCompleteTextView(this);input.setId(id);input.setText(value);input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setTextSize(16);input.setTypeface(Typeface.MONOSPACE);input.setSingleLine(true);
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);parent.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
+        TextView caption=text(label,14,MUTED);caption.setPadding(0,dp(12),0,dp(3));parent.addView(caption);EditText input=new AutoCompleteTextView(this);input.setId(id);input.setText(value);input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setTextSize(16);input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);GothicDecor.code(input);parent.addView(input,new LinearLayout.LayoutParams(-1,-2));return input;
     }
     private Button button(LinearLayout parent,String label,Runnable action){
-        Button button=new Button(this);button.setText(label);button.setAllCaps(false);button.setTextSize(14);
+        Button button=new Button(this);button.setText(label);button.setAllCaps(false);GothicDecor.book(button);button.setTextSize(14);
         button.setOnClickListener(v->{try{action.run();}catch(Exception e){app.showResult(KeyboundApp.error(e));}});LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(7);parent.addView(button,params);controls.add(button);return button;
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
