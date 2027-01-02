@@ -222,6 +222,7 @@ hide_ime(){
   fi
 }
 hide_ime
+screenshot technical-input
 tap 'Add a name or identity'
 wait_for_text 'DNS name'
 screenshot field-menu
