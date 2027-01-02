@@ -222,7 +222,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/smoke-build-tools.zip" -d "$sdk"
           export ADB="$sdk/platform-tools/adb"
           "$ADB" start-server
-          "$sdk/emulator/emulator" -avd keybound -accel on -gpu swiftshader_indirect \
+          "$sdk/emulator/emulator" -avd keybound -accel on -gpu swiftshader \
             -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics \
             -camera-back none -camera-front none > "$RUNNER_TEMP/keybound-emulator.log" 2>&1 &
           emulator_pid=$!
